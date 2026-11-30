@@ -1,0 +1,350 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2761
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 \\documentclass[11pt, a4paper]\{article\}\
+\\usepackage[a4paper, margin=2.3cm]\{geometry\}\
+\\usepackage\{fontspec\}\
+\\usepackage[english, bidi=basic, provide=*]\{babel\}\
+\\babelprovide[import, onchar=ids fonts]\{english\}\
+\\babelfont\{rm\}\{Noto Sans\}\
+\\usepackage\{amsmath\}\
+\\usepackage\{booktabs\}\
+\\usepackage\{tabularx\}\
+\\usepackage\{array\}\
+\\usepackage\{enumitem\}\
+\\usepackage\{xcolor\}\
+\\usepackage[hidelinks]\{hyperref\}\
+\
+\\definecolor\{accent\}\{RGB\}\{24, 64, 112\}\
+\\definecolor\{muted\}\{RGB\}\{90, 100, 115\}\
+\
+\\setlength\{\\parskip\}\{0.55em\}\
+\\setlength\{\\parindent\}\{0pt\}\
+\
+\\begin\{document\}\
+\
+\{\\LARGE \\bfseries \\color\{accent\} Literature Review: Zero-Shot Forecasting with Time-Series Foundation Models\}\\\\[0.4em]\
+\{\\large \\textbf\{Muzna Ahmad\} \\quad | \\quad \\color\{muted\} November 2026\}\
+\\vspace\{0.6em\}\
+\\hrule\
+\\vspace\{1.0em\}\
+\
+\\section\{Introduction and Scope\}\
+Time-series foundation models (TSFMs) promise to turn forecasting into an inference-only workflow: a single pretrained checkpoint is applied directly to an unseen series without training on the target domain. If that promise holds, small teams and public agencies without dedicated machine-learning engineers could simply download a pretrained model rather than building and tuning separate pipelines. This review examines whether that promise holds up against forecasters trained specifically on target data, and under which evaluation conditions it succeeds or falls short.\
+\
+The practical stakes are highest for organizations with limited computational or statistical engineering resources. Hyndman~\\cite\{hyndman2026evaluating\} observes that the primary shift so far is operational convenience rather than an unconditional leap in accuracy---teams no longer have to fit and maintain a separate pipeline for every series. Whether that convenience entails an accuracy trade-off, and how large that trade-off is, forms the central question of the literature reviewed below.\
+\
+\\textbf\{Scope.\} This review focuses on univariate point and probabilistic forecasting (quantile levels $\\tau \\in \\mathcal\{Q\} = \\\{0.1, 0.2, \\dots, 0.9\\\}$), using Chronos~\\cite\{ansari2024chronos\} and the open Chronos-Bolt checkpoints (\\texttt\{chronos-bolt-small\} at $48\\text\{M\}$ parameters and \\texttt\{chronos-bolt-base\} at $205\\text\{M\}$ parameters)~\\cite\{amazon2024chronosbolt\} as the core model family under investigation. Multivariate and covariate-aware models are discussed where they clarify architectural evolution or performance boundaries, while approaches that adapt pretrained text language models (such as GPT4TS and Time-LLM) are included for contrast.\
+\
+\\textbf\{Sources and Organization.\} Three foundational papers---Chronos~\\cite\{ansari2024chronos\}, Lag-Llama~\\cite\{rasul2023lagllama\}, and TimesFM~\\cite\{das2024timesfm\}---anchor the technical comparison, supplemented by subsequent architectures (Chronos-Bolt, Chronos-2, Moirai~2.0, MOMENT, Timer, Time-MoE, TiRex, Toto, Sundial, TabPFN-TS, TimeGPT-1), modern benchmark suites (Monash, GIFT-Eval, fev-bench, TIME, TS-Arena), and empirical leakage studies. Sections~2 to~4 survey classical, deep global, and foundation-model families. Sections~5 and~6 examine Chronos, Chronos-Bolt, and evaluation protocols in depth, and Section~7 synthesizes empirical comparisons in structured tables. Sections~8 to~11 address our three guiding research questions---RQ1 (zero-shot Chronos-Bolt versus tuned statistical, tree-based, and deep models in MASE and WQL), RQ2 (leakage-free generalization on post-release 2025 versus pre-cutoff 2023 Lahore $\\text\{PM\}_\{2.5\}$ windows), and RQ3 (fine-tuning accuracy gains versus wall-clock time, GPU hours, parameter counts, and break-even series count $N^\{*\}$)---alongside common failure modes. Section~12 defines the research gap positioned directly behind our experimental design, and Section~13 provides the complete bibliography.\
+\
+\\section\{Classical Statistical and Machine-Learning Forecasters\}\
+Any foundation model must justify its complexity against fast, transparent classical methods. Local statistical forecasters estimate parameters separately for each series, including exponential smoothing state-space models (ETS)~\\cite\{hyndman2008ets\}, automatic ARIMA selection~\\cite\{hyndman2008forecast\}, and the Theta decomposition method~\\cite\{assimakopoulos2000theta\}. Combining simple statistical models frequently improves stability over single methods: the SCUM ensemble takes the median forecast across ETS, CES, ARIMA, and Dynamic Optimized Theta~\\cite\{petropoulos2020simple\}, establishing a strong low-compute baseline accessible via StatsForecast~\\cite\{garza2022statsforecast\}.\
+\
+Even a simple Seasonal Naive forecast serves as a demanding reference point. On Chronos Benchmark~I, Seasonal Naive achieves a normalized score of $1.000$ by definition, whereas default AutoETS ($1.076$), AutoTheta ($1.083$), and SCUM ($1.060$) score worse in aggregate relative WQL~\\cite\{ansari2024chronos\}, largely due to strongly periodic energy and transport series.\
+\
+Global machine-learning models learn shared parameters across many related series. Gradient-boosted decision trees trained on engineered lag and calendar features---most notably LightGBM~\\cite\{ke2017lightgbm\}---became the industry default after dominating the M5 competition~\\cite\{makridakis2022m5\}. When cross-series structure exists, global models routinely outperform local univariate fits~\\cite\{godahewa2021monash,januschowski2020criteria\}, a principle that foundation models extend across domains.\
+\
+Two methodological points emerge for benchmark design. First, gradient-boosted lag models were omitted from the original Chronos baseline suite~\\cite\{ansari2024chronos\}, leaving a primary production baseline untested under that protocol. Second, statistical baselines in large TSFM studies often run with library defaults and frequency-implied seasonality. While default configurations aid standardization, Bergmeir~\\cite\{bergmeir2024llms\} and Olivares et al.~\\cite\{olivares2025realistic\} show that under-tuned or uncombined statistical baselines systematically inflate apparent TSFM gains, echoing Hyndman's~\\cite\{hyndman2026evaluating\} recommendation to verify statistical baseline configuration before accepting claimed improvements.\
+\
+\\section\{Deep Global and Task-Specific Forecasters\}\
+Deep global models train once per target dataset across all constituent series~\\cite\{benidis2022deep\}. Prominent architectures include DeepAR (autoregressive recurrent networks with parametric likelihoods)~\\cite\{salinas2020deepar\}, Temporal Fusion Transformers (TFT, combining attention and variable selection for covariates)~\\cite\{lim2021tft\}, N-BEATS and N-HiTS (stacked residual blocks using basis expansion or hierarchical interpolation)~\\cite\{oreshkin2020nbeats,challu2023nhits\}, TiDE (dense encoder-decoder networks)~\\cite\{das2023tide\}, and PatchTST (channel-independent patching with transformers)~\\cite\{nie2023patchtst\}, whose patching mechanism directly influenced TimesFM and Chronos-Bolt. At the same time, DLinear demonstrated that a simple linear mapping can match or outperform complex long-horizon transformers~\\cite\{zeng2023dlinear\}, underscoring that architectural complexity alone does not guarantee accuracy.\
+\
+Task-specific deep models represent the primary competitor for RQ1 because they reflect what an experienced ML team would train in practice. Their cost structure is the inverse of a foundation model: zero pretraining cost, but recurring per-dataset training, hyperparameter tuning, and seed variance. In the Chronos benchmark, deep baselines are trained across three seeds under a four-hour runtime budget with early stopping~\\cite\{ansari2024chronos\}, ensuring tractability while avoiding exhaustive per-dataset retuning.\
+\
+\\textbf\{Benchmark Evidence.\} On Chronos Benchmark~II ($27$ held-out datasets), TFT achieves the strongest probabilistic score among task-specific models with an aggregate relative WQL of $0.639$, narrowly ahead of zero-shot Chronos-T5 (Large) at $0.645$. For point forecasting, PatchTST leads at $0.810$ relative MASE compared to $0.823$ for Chronos-T5 (Large)~\\cite\{ansari2024chronos\}. Similarly, in the Lag-Llama evaluation across seven unseen datasets, TFT attains the best average rank among supervised methods ($5.0$) versus $6.7$ for zero-shot Lag-Llama~\\cite\{rasul2023lagllama\}. Supervised deep global forecasters therefore remain formidable baselines, separated from top zero-shot models by narrow margins.\
+\
+\\textbf\{Evaluation Hygiene.\} Hewamalage et al.~\\cite\{hewamalage2023forecast\} catalog persistent evaluation pitfalls---including look-ahead leakage across split boundaries, single-origin test sets, and scale-sensitive metrics applied across heterogeneous series---that apply equally to deep and foundation models.\
+\
+\\section\{Time-Series Foundation Models: A Taxonomy\}\
+Current approaches to zero-shot and few-shot foundation forecasting fall into three architectural paradigms:\
+\
+\\begin\{enumerate\}[leftmargin=1.4em]\
+    \\item \\textbf\{Prompting General Large Language Models.\} LLMTime serializes numerical values as digit strings for continuation by GPT-3 or Llama-2~\\cite\{gruver2023llmtime\}, while PromptCast frames forecasting as natural-language question answering~\\cite\{xue2024promptcast\}. Although zero-shot accuracy is viable on short series, inference cost is prohibitive: on Chronos Benchmark~II, LLMTime reaches $0.804$ relative WQL and $0.962$ relative MASE, requiring roughly $92$~GPU-hours to evaluate a single large dataset such as Traffic~\\cite\{ansari2024chronos\}.\
+    \\item \\textbf\{Adapting Pretrained Language Models.\} GPT4TS freezes most GPT-2 weights and tunes positional embeddings and layer norms per task~\\cite\{zhou2023onefitsall\}, while Time-LLM reprograms patch embeddings into text prototypes~\\cite\{jin2024timellm\}. Both require task-specific training and are therefore not zero-shot. Moreover, Chronos ablations show that initializing from pretrained T5 language weights offers no advantage over random initialization~\\cite\{ansari2024chronos\}, weakening the hypothesis that linguistic pretraining drives numerical forecasting performance.\
+    \\item \\textbf\{Pretraining Directly on Time Series.\} Pretraining purpose-built architectures on large numerical corpora is the dominant paradigm and the focus of this review. Existing models vary along three primary design axes:\
+    \\begin\{itemize\}[leftmargin=1.2em]\
+        \\item \\emph\{Input representation:\} Chronos scales and quantizes observations into a $4\{,\}096$-token vocabulary~\\cite\{ansari2024chronos\}; Lag-Llama extracts lagged values and calendar covariates~\\cite\{rasul2023lagllama\}; TimesFM and Chronos-Bolt embed contiguous patches~\\cite\{das2024timesfm,amazon2024chronosbolt\}; and Moirai uses masked patch encoders with any-variate attention~\\cite\{woo2024moirai\}.\
+        \\item \\emph\{Output head:\} Chronos predicts categorical bin distributions; Lag-Llama outputs Student-$t$ parameters; TimesFM, Moirai~2.0, and Chronos-Bolt use direct point or multi-quantile heads; Sundial employs flow matching~\\cite\{liu2025sundial\}; and TabPFN-TS adapts tabular in-context learning~\\cite\{hoo2025tabpfn\}.\
+        \\item \\emph\{Backbone:\} Chronos uses an encoder-decoder T5; TimesFM, Lag-Llama, Moirai~2.0, Toto, and Time-MoE~\\cite\{shi2025timemoe\} adopt decoder-only transformers; Chronos-2 uses an encoder-only backbone with group attention~\\cite\{ansari2025chronos2\}; TiRex builds on xLSTM~\\cite\{auer2025tirex\}; and Tiny Time Mixers (TTM) rely on lightweight MLP-mixing~\\cite\{ekambaram2024ttm\}.\
+    \\end\{itemize\}\
+\\end\{enumerate\}\
+\
+\\textbf\{Post-2024 Evolution.\} Chronos-Bolt replaces autoregressive token sampling with patch embeddings and direct multi-step quantile prediction, running up to $250\\times$ faster with $20\\times$ lower memory than original Chronos models of comparable size while improving accuracy~\\cite\{amazon2024chronosbolt\}. Chronos-2 ($120\\text\{M\}$ parameters) introduces native multivariate and covariate in-context support~\\cite\{ansari2025chronos2\}. Moirai~2.0 adopts a decoder-only quantile design that is $30\\times$ smaller than Moirai~1.0-Large~\\cite\{liu2025moirai2\}, while Toto targets high-frequency observability telemetry~\\cite\{cohen2025toto\}. Strong non-linguistic architectures such as TiRex and TabPFN-TS confirm that effective time-series pretraining does not depend on natural-language tokenization.\
+\
+\\textbf\{Zero-Shot Is a Spectrum.\} Evaluation datasets are not equally unseen across models. Moirai~1.0 was pretrained on subsets overlapping Chronos Benchmark~II~\\cite\{ansari2024chronos\}, and the TimesFM pretraining corpus includes M4, Electricity, Traffic, and Weather~\\cite\{das2024timesfm\}. Consequently, zero-shot claims must be interpreted relative to each checkpoint's exact pretraining archive.\
+\
+\\section\{Chronos Architecture and Evolution in Depth\}\
+\\textbf\{Tokenization and Objective.\} Chronos transforms univariate series into discrete token sequences in two steps~\\cite\{ansari2024chronos\}. Each context window is scaled by its mean absolute value (preserving zero values) and quantized onto a uniform grid over $[-15, +15]$, forming a $4\{,\}096$-token vocabulary alongside padding and end-of-sequence tokens. A standard T5 encoder-decoder ($20\\text\{M\}$ to $710\\text\{M\}$ parameters) is trained via cross-entropy loss, casting probabilistic forecasting as multi-class token classification without explicit calendar or frequency features. At inference time, $20$ sample trajectories are generated autoregressively to estimate empirical quantiles.\
+\
+\\textbf\{Pretraining Corpus and Augmentations.\} The pretraining mix spans $28$ public datasets ($\\approx 890\\text\{K\}$ series, $84\\text\{B\}$ observations), augmented via \\emph\{TSMixup\} (convex combinations of up to three scaled series across datasets) and \\emph\{KernelSynth\} (synthetic Gaussian-process trajectories generated from randomly composed kernels). Training $10\\text\{M\}$ TSMixup and $1\\text\{M\}$ synthetic series in a $9:1$ ratio for $200\\text\{K\}$ steps on $8\\times\\text\{A100\}$ GPUs required roughly $7.7$~hours (USD~$252$) for Mini and $63$~hours (USD~$2\{,\}066$) for Large~\\cite\{ansari2024chronos\}.\
+\
+\\textbf\{Key Findings and Ablations.\} On Benchmark~I ($15$ in-domain datasets), Chronos-T5 (Large) achieves $0.564$ relative WQL and $0.695$ relative MASE, outperforming PatchTST ($0.601$ / $0.740$) and all local statistical baselines. On Benchmark~II ($27$ zero-shot datasets), Chronos-T5 (Large) places second in MASE ($0.823$ vs.\\ PatchTST's $0.810$) and closely trails TFT in WQL ($0.645$ vs.\\ $0.639$). Fine-tuning Chronos-T5 (Small) for $1\{,\}000$ steps per Benchmark~II dataset lowers relative WQL from $0.667$ to $0.597$ and relative MASE from $0.841$ to $0.760$. Ablations show that random initialization matches language-model initialization, $10\\%$ synthetic KernelSynth data improves generalization, TSMixup boosts zero-shot MASE from $0.907$ to $0.885$ ($0.841$ combined with KernelSynth), and longer context windows help up to $1\{,\}024$ steps.\
+\
+\\textbf\{Documented Limitations.\} Values exceeding $[-15s, +15s]$ are clipped, degrading accuracy on intermittent spike series, while large baseline offsets relative to variance compress quantization resolution. Exponential trends tend to flatten under short contexts, cross-entropy treats adjacent and distant bins identically, and autoregressive sampling slows inference~\\cite\{ansari2024chronos\}. Furthermore, although Benchmark~II is held out at the dataset level, M4 Daily, Hourly, Weekly, and Monthly appear in pretraining while M4 Quarterly and Yearly are held out---introducing same-competition distributional overlap.\
+\
+\\textbf\{Transition to Chronos-Bolt.\} Released in late 2024, Chronos-Bolt (\\texttt\{chronos-bolt-small\} with $48\\text\{M\}$ parameters and \\texttt\{chronos-bolt-base\} with $205\\text\{M\}$ parameters, up to a $2\{,\}048$-step context window, trained on nearly $100\\text\{B\}$ observations and integrated into AutoGluon-TimeSeries~\\cite\{shchur2023autogluon\}) replaces autoregressive token sampling with normalized context patch embeddings and direct multi-quantile prediction across $\\mathcal\{Q\}=\\\{0.1,\\dots,0.9\\\}$~\\cite\{amazon2024chronosbolt\}. Because its public model card does not itemize pretraining cutoff dates or full corpus lists, a strictly leakage-free test for Chronos-Bolt requires evaluation windows recorded strictly after its late-2024 release.\
+\
+\\section\{Benchmarks and Evaluation Practice\}\
+Chronos evaluates models on a single final horizon window ($H$ steps) of each series, normalizing WQL (across $\\tau \\in \\\{0.1, \\dots, 0.9\\\}$) and MASE by Seasonal Naive before aggregating across datasets via the geometric mean~\\cite\{ansari2024chronos,fleming1986geometric\}. Table~\\ref\{tab:benchmarks\} compares major benchmark suites.\
+\
+\\begin\{table\}[t]\
+\\centering\
+\\small\
+\\caption\{Summary of Major Time-Series Foundation Model Benchmarks and Leakage Controls.\}\
+\\label\{tab:benchmarks\}\
+\\begin\{tabularx\}\{\\textwidth\}\{>\{\\raggedright\\arraybackslash\}p\{2.9cm\} >\{\\raggedright\\arraybackslash\}p\{3.1cm\} >\{\\raggedright\\arraybackslash\}p\{4.1cm\} >\{\\raggedright\\arraybackslash\}X\}\
+\\toprule\
+\\textbf\{Benchmark\} & \\textbf\{Scale\} & \\textbf\{Protocol \\& Metrics\} & \\textbf\{Leakage Control\} \\\\\
+\\midrule\
+Chronos Bench.~I/II~\\cite\{ansari2024chronos\} & $15$ in-domain + $27$ held-out ($97\\text\{K\}+191\\text\{K\}$ series) & Last window; WQL \\& MASE; geometric mean vs.\\ Seas.\\ Naive & Benchmark~II excluded from Chronos training; partial M4 competition overlap \\\\\
+\\addlinespace\
+Monash, Darts, ETT~\\cite\{das2024timesfm\} & $18 + 8$ datasets + $4$ ETT subsets & Last window; scaled MAE vs.\\ Naive & Held out of TimesFM, though TimesFM pretrains on M4, Electricity, Traffic \\\\\
+\\addlinespace\
+Lag-Llama Suite~\\cite\{rasul2023lagllama\} & $27$ datasets ($7$ unseen) & Last window; CRPS; average rank & Unseen datasets selected per domain \\\\\
+\\addlinespace\
+GIFT-Eval~\\cite\{aksu2024gifteval\} & $23$ datasets ($144\\text\{K\}$ series, $177\\text\{M\}$ pts) & Point and probabilistic metrics normalized by Seas.\\ Naive & Dedicated non-leaking pretraining split ($\\approx 230\\text\{B\}$ pts) to quantify Moirai leakage \\\\\
+\\addlinespace\
+fev-bench~\\cite\{shchur2025fevbench\} & $100$ tasks, $96$ datasets ($46$ w/ covariates) & Rolling origin; win rate and skill score with bootstrap CIs & Not strictly leakage-free; partial overlap across model corpora \\\\\
+\\addlinespace\
+TIME~\\cite\{qiao2026time\} & $50$ fresh datasets, $98$ tasks & Task-centric, pattern-level evaluation & Newly collected post-cutoff data for strict zero-shot testing \\\\\
+\\bottomrule\
+\\end\{tabularx\}\
+\\end\{table\}\
+\
+\\textbf\{Known Pitfalls in Benchmark Practice.\} Roque et al.~\\cite\{roque2025cherry\} demonstrate that evaluating on only four datasets allows $46\\%$ of methods to rank first and $77\\%$ to place in the top three by dataset selection alone; expanding from three to six datasets reduces false-winner risk by roughly $40\\%$. Single-window splits overlook temporal instability, motivating rolling-origin evaluation ($W=3$ test windows) and paired bootstrap confidence intervals~\\cite\{shchur2025fevbench,efron1979bootstrap\}. In addition, point and probabilistic metrics can diverge---for instance, larger Chronos vocabularies improve MASE while slightly worsening WQL due to scale sensitivity~\\cite\{ansari2024chronos\}, and quantile interval calibration strongly governs WQL even when point medians are accurate. Consequently, a defensible evaluation requires rolling origins, multi-seed variance reporting (seeds $\\\{0,1,2\\\}$), validation-only hyperparameter tuning, strong statistical and gradient-boosted lag baselines, both MASE and WQL metrics, a seed-aware claims rule paired with bootstrap intervals, and explicit leakage verification.\
+\
+\\section\{Synthesis Tables: Foundation Models vs.\\ Trained Forecasters\}\
+Tables~\\ref\{tab:models\} and~\\ref\{tab:headtohead\} summarize the architectures and head-to-head empirical evidence across recent studies.\
+\
+\\begin\{table\}[t]\
+\\centering\
+\\small\
+\\caption\{Architectural Overview of Reviewed Time-Series Foundation Models.\}\
+\\label\{tab:models\}\
+\\begin\{tabularx\}\{\\textwidth\}\{>\{\\raggedright\\arraybackslash\}p\{2.7cm\} >\{\\raggedright\\arraybackslash\}p\{4.3cm\} >\{\\raggedright\\arraybackslash\}p\{1.9cm\} >\{\\raggedright\\arraybackslash\}X >\{\\raggedright\\arraybackslash\}p\{2.1cm\}\}\
+\\toprule\
+\\textbf\{Model\} & \\textbf\{Backbone \\& Output Head\} & \\textbf\{Size\} & \\textbf\{Pretraining Corpus\} & \\textbf\{Covariates\} \\\\\
+\\midrule\
+Chronos~\\cite\{ansari2024chronos\} & T5 encoder-decoder; categorical over $4\{,\}096$ bins & $20\\text\{M\}$--$710\\text\{M\}$ & $28$ datasets ($\\approx 84\\text\{B\}$ pts) + TSMixup \\& KernelSynth & No \\\\\
+\\addlinespace\
+Chronos-Bolt~\\cite\{amazon2024chronosbolt\} & T5 encoder-decoder on patches; direct quantiles & $9\\text\{M\}$--$205\\text\{M\}$ & Nearly $100\\text\{B\}$ observations & External only \\\\\
+\\addlinespace\
+Chronos-2~\\cite\{ansari2025chronos2\} & Encoder-only w/ group attention; quantiles & $120\\text\{M\}$ & Real + synthetic multivariate series & Yes (native) \\\\\
+\\addlinespace\
+TimesFM~\\cite\{das2024timesfm\} & Decoder-only on patches; point forecasts (MSE) & $200\\text\{M\}$ & Wiki, Google Trends, synthetic, M4, Electricity, Traffic & No \\\\\
+\\addlinespace\
+Lag-Llama~\\cite\{rasul2023lagllama\} & Decoder-only on lag features; Student-$t$ & $2.45\\text\{M\}$ & $27$ datasets ($\\approx 352\\text\{M\}$ tokens) & No \\\\\
+\\addlinespace\
+Moirai~1.0~\\cite\{woo2024moirai\} & Masked encoder; any-variate attention & Up to $311\\text\{M\}$ & LOTSA archive ($27\\text\{B\}$ observations) & Multivariate \\\\\
+\\addlinespace\
+Moirai~2.0~\\cite\{liu2025moirai2\} & Decoder-only; multi-token quantile head & $\\approx 10\\text\{M\}$ ($30\\times$ smaller) & $36\\text\{M\}$ series ($295\\text\{B\}$ observations) & No \\\\\
+\\addlinespace\
+TiRex~\\cite\{auer2025tirex\} & xLSTM w/ contiguous patch masking; quantiles & $\\approx 35\\text\{M\}$ & Multi-domain time-series archive & No \\\\\
+\\addlinespace\
+Toto~\\cite\{cohen2025toto\} & Decoder-only multivariate; Student-$t$ mixture & $151\\text\{M\}$ & $75\\%$ observability metrics + public series & Multivariate \\\\\
+\\addlinespace\
+Sundial~\\cite\{liu2025sundial\} & Transformer w/ flow-matching TimeFlow loss & $128\\text\{M\}$ (Base) & TimeBench ($1\\text\{T\}$ points) & No \\\\\
+\\addlinespace\
+TabPFN-TS~\\cite\{hoo2025tabpfn\} & Tabular foundation model + temporal features & $11\\text\{M\}$ & Synthetic tabular priors only & Yes \\\\\
+\\bottomrule\
+\\end\{tabularx\}\
+\\end\{table\}\
+\
+\\begin\{table\}[t]\
+\\centering\
+\\small\
+\\caption\{Head-to-Head Empirical Evidence Comparing Foundation Models and Trained Forecasters.\}\
+\\label\{tab:headtohead\}\
+\\begin\{tabularx\}\{\\textwidth\}\{>\{\\raggedright\\arraybackslash\}p\{2.7cm\} >\{\\raggedright\\arraybackslash\}p\{2.6cm\} >\{\\raggedright\\arraybackslash\}p\{2.7cm\} >\{\\raggedright\\arraybackslash\}X >\{\\raggedright\\arraybackslash\}p\{3.1cm\}\}\
+\\toprule\
+\\textbf\{Study\} & \\textbf\{Foundation Model\} & \\textbf\{Trained Baselines\} & \\textbf\{Headline Finding\} & \\textbf\{Key Caveat\} \\\\\
+\\midrule\
+Chronos Bench.~II~\\cite\{ansari2024chronos\} & Chronos-T5 Large (zero-shot) & TFT, PatchTST, N-HiTS, SCUM, local & Rel.\\ WQL $0.645$ vs.\\ TFT $0.639$, PatchTST $0.684$; Rel.\\ MASE $0.823$ vs.\\ PatchTST $0.810$ & Author benchmark; default baselines; single window \\\\\
+\\addlinespace\
+TimesFM~\\cite\{das2024timesfm\} & TimesFM (zero-shot) & N-BEATS, DeepAR, PatchTST, ARIMA & Top on Monash (tied w/ N-BEATS); ETT MAE $0.36$ vs.\\ PatchTST $0.37$ & Corpus includes M4, Electricity, Traffic \\\\\
+\\addlinespace\
+Lag-Llama~\\cite\{rasul2023lagllama\} & Lag-Llama (ZS \\& FT) & TFT, N-BEATS, PatchTST, DeepAR & Zero-shot rank $6.7$ vs.\\ TFT $5.0$; fine-tuned rank $2.8$ (best overall) & Scores $1.097$ Rel.\\ WQL on Chronos Bench.~II \\\\\
+\\addlinespace\
+Olivares et al.~\\cite\{olivares2025realistic\} & Author-pretrained TSFMs & AutoARIMA, SCUM, N-BEATS & Statistical models and ensembles beat TSFMs by $>8.2\\%$ sCRPS and $>20\\%$ MASE & Evaluated on M1, M3, M4, Tourism only \\\\\
+\\addlinespace\
+GIFT-Eval~\\cite\{aksu2024gifteval\} & Moirai, TimesFM, Chronos & PatchTST, N-BEATS, TiDE, DeepAR, stat. & Foundation models lead overall; weaker on transport and web/cloud & Partial overlap with pretraining corpora \\\\\
+\\addlinespace\
+fev-bench~\\cite\{shchur2025fevbench\} & Chronos-Bolt, Chronos-2, TiRex & Stat.\\ ensemble, AutoARIMA, AutoETS & Top TSFMs outperform statistical ensembles on majority of tasks & Chronos-affiliated benchmark authors \\\\\
+\\addlinespace\
+Krause et al.~\\cite\{krause2026fuel\} & Chronos, TimesFM & Statistical, ML, DL & Chronos and TimesFM rank among top models in RRMSE and POCID & Single domain (fuel demand) \\\\\
+\\addlinespace\
+Mantzura \\& Itzhaki~\\cite\{mantzura2026macro\} & TiRex, Toto, Chronos-2 & ETS, SARIMA, TFT, DLinear & Lower error than classical methods across $1$--$12$ month horizons & Macroeconomic brief; single domain \\\\\
+\\addlinespace\
+Wang et al.~\\cite\{wang2026epidemic\} & TabPFN-TS, Chronos family & Statistical, DL, ECDC ensemble & Strong zero-shot TabPFN-TS; multi-model ensemble most robust & Epidemic forecasting domain only \\\\\
+\\bottomrule\
+\\end\{tabularx\}\
+\\end\{table\}\
+\
+\\section\{Evidence Synthesis (RQ1): Does Zero-Shot Match Trained Forecasters?\}\
+Overall, leading zero-shot foundation models achieve near-parity with task-specific deep architectures in aggregate published tables, though empirical outcomes depend heavily on model family, baseline tuning, metric choice, and series dynamics.\
+\
+\\textbf\{Parity Rather Than Dominance.\} On Chronos Benchmark~II, Chronos-T5 (Large) trails TFT by $0.006$ in relative WQL ($0.645$ vs.\\ $0.639$) and PatchTST by $0.013$ in relative MASE ($0.823$ vs.\\ $0.810$)~\\cite\{ansari2024chronos\}. TimesFM similarly achieves statistical parity with N-BEATS on Monash and PatchTST on ETT~\\cite\{das2024timesfm\}. Conversely, Lag-Llama trails supervised baselines zero-shot and underperforms Seasonal Naive on Chronos Benchmark~II ($1.097$ relative WQL)~\\cite\{rasul2023lagllama\}, demonstrating that TSFMs do not form a uniform performance tier.\
+\
+\\textbf\{Domain and Series Sensitivity.\} Zero-shot models excel on smooth, strongly seasonal, or near-random-walk series (such as Exchange Rate) where cross-domain priors compensate for limited local signal~\\cite\{ansari2024chronos,ansari2025chronos2\}. They struggle on intermittent, sparse, or erratic series: on the monthly Car Parts dataset, Chronos-T5 (Large) records $1.060$ relative WQL versus $0.871$ for TFT and $0.877$ for N-BEATS~\\cite\{ansari2024chronos\}, and GIFT-Eval notes weaker TSFM performance on transport and web/cloud series~\\cite\{aksu2024gifteval\}. These dynamics directly affect urban air-quality series ($\\text\{PM\}_\{2.5\}$), which exhibit sharp pollution spikes and seasonal regime shifts.\
+\
+\\textbf\{Impact of Baseline Strength and Statistical Resolution.\} Olivares et al.~\\cite\{olivares2025realistic\} show that properly configured statistical models and ensembles beat TSFMs by over $8.2\\%$ in sCRPS and $20\\%$ in MASE on M-competition datasets, attributing contrary findings to default baselines and corpus overlap~\\cite\{bergmeir2024llms,hyndman2026evaluating\}. Furthermore, aggregate differences of $0.005$--$0.02$ are smaller than dataset-selection and series-sampling variance~\\cite\{roque2025cherry\}, underscoring the need for a strict claims rule requiring gains to exceed both seed standard deviation and $95\\%$ paired bootstrap confidence intervals.\
+\
+\\textbf\{Synthesis for RQ1.\} Zero-shot Chronos models are competitive on regular seasonal or near-random-walk series in published benchmarks, but whether open Chronos-Bolt checkpoints (\\texttt\{Small\} and \\texttt\{Base\}) match validation-tuned AutoETS, AutoARIMA, LightGBM, PatchTST, and N-BEATS under a rolling-origin protocol in both MASE and WQL remains an open empirical question.\
+\
+\\section\{Data Leakage and Contamination (RQ2)\}\
+Data leakage poses a major threat to zero-shot claims and is subtler in numerical time series than in text. Qiao et al.~\\cite\{qiao2026time\} note that time series lack semantic identifiers for straightforward deduplication, dataset versions vary across repositories, and cross-series temporal correlations allow information leakage even between disjoint series recorded over the same calendar period.\
+\
+\\textbf\{Sample vs.\\ Temporal Overlap.\} Meyer et al.~\\cite\{meyer2025leakage\} distinguish \\emph\{sample overlap\} (exact benchmark reuse in pretraining) from \\emph\{temporal overlap\} (correlated series observed during the same historical window). Across $401$ datasets evaluated across $22$ published TSFMs, only $6\\%$ were completely absent from all pretraining or fine-tuning archives~\\cite\{meyer2025leakage,hyndman2026evaluating\}. Controlled experiments further show that larger models gain disproportionately from leakage (reducing MAPE by up to $34$ percentage points), with memorization effects growing at longer horizons~\\cite\{aksu2024gifteval\}. To prevent contamination, TS-Arena advocates live forecast pre-registration~\\cite\{meyer2025tsarena\}, while TIME curates post-cutoff datasets~\\cite\{qiao2026time\}.\
+\
+\\textbf\{Leakage Exposure in Benchmark Suites and Paired-Window Design.\} Table~\\ref\{tab:overlap\} summarizes known pretraining overlaps across candidate Chronos Benchmark~II datasets (including Monthly Tourism, NN5 Daily, and Exchange Rate alongside Benchmark~I collections M4 Hourly, M4 Daily, and M4 Weekly). Because Chronos-Bolt was trained on an expanded corpus whose exact cutoff date is not publicly itemized, strict leakage control requires test observations recorded strictly after Chronos-Bolt's late-2024 release (January--October 2025 hourly Lahore $\\text\{PM\}_\{2.5\}$), paired with an earlier pre-cutoff window (January--October 2023) from the identical OpenAQ monitoring stations to separate pretraining overlap from year-to-year environmental difficulty via a Leakage Index ($LI_m$) and difference-in-differences ($DiD$) statistic.\
+\
+\\begin\{table\}[t]\
+\\centering\
+\\small\
+\\caption\{Pretraining Overlap Status of Candidate Chronos Benchmark~II Datasets Across Foundation Models.\}\
+\\label\{tab:overlap\}\
+\\begin\{tabularx\}\{\\textwidth\}\{>\{\\raggedright\\arraybackslash\}p\{4.3cm\} >\{\\raggedright\\arraybackslash\}p\{4.3cm\} >\{\\raggedright\\arraybackslash\}X\}\
+\\toprule\
+\\textbf\{Dataset\} & \\textbf\{Chronos (TMLR)\} & \\textbf\{Other Foundation Models\} \\\\\
+\\midrule\
+Australian Electricity & Held out & Included in Lag-Llama pretraining \\\\\
+ETT (Hourly, 15-min) & Held out & ETT H1, H2, M1 in Lag-Llama; M2 unseen \\\\\
+Traffic & Held out & Included in TimesFM and Lag-Llama \\\\\
+M4 Quarterly, Yearly & Held out (other M4 freqs.\\ trained) & M4 included in TimesFM pretraining \\\\\
+Weather (Monash) & Held out & Unseen by Lag-Llama; TimesFM uses 10-min set \\\\\
+Exchange Rate & Held out & Unseen by Lag-Llama \\\\\
+NN5, Tourism, M1, M3, Hospital, Car Parts, CIF~2016 & Held out & Subsets included in Moirai pretraining \\\\\
+\\bottomrule\
+\\end\{tabularx\}\
+\\end\{table\}\
+\
+\\section\{Fine-Tuning, Cost, Ensembles, and Covariates (RQ3)\}\
+Supervised adaptation consistently improves zero-shot TSFM accuracy (Table~\\ref\{tab:finetune\}), yet existing literature rarely accounts for end-to-end compute relative to training compact baselines from scratch.\
+\
+\\begin\{table\}[t]\
+\\centering\
+\\small\
+\\caption\{Empirical Evidence on Fine-Tuning and Parameter-Efficient Adaptation of Foundation Models.\}\
+\\label\{tab:finetune\}\
+\\begin\{tabularx\}\{\\textwidth\}\{>\{\\raggedright\\arraybackslash\}p\{3.2cm\} >\{\\raggedright\\arraybackslash\}p\{4.8cm\} >\{\\raggedright\\arraybackslash\}X\}\
+\\toprule\
+\\textbf\{Study\} & \\textbf\{Model \\& Adaptation Method\} & \\textbf\{Empirical Outcome\} \\\\\
+\\midrule\
+Ansari et al.~\\cite\{ansari2024chronos\} & Chronos-T5 (Small), full fine-tuning ($1\{,\}000$ steps per dataset) & Rel.\\ WQL drops $0.667 \\to 0.597$; Rel.\\ MASE drops $0.841 \\to 0.760$ (best on Benchmark~II) \\\\\
+\\addlinespace\
+Rasul et al.~\\cite\{rasul2023lagllama\} & Lag-Llama fine-tuned on $20\\%$--$100\\%$ of target history & Average rank improves from $6.7$ (ZS) to $2.8$ (FT), leading all $15$ methods \\\\\
+\\addlinespace\
+Das et al.~\\cite\{das2024timesfm\} & TimesFM input/output blocks tuned on $10\\%$ of ETT data & Outperforms GPT4TS by $18\\%$ (ETTh1), $3\\%$ (ETTh2), and $12\\%$ (ETTm1) in MAE \\\\\
+\\addlinespace\
+Gupta et al.~\\cite\{gupta2024lora,gupta2024beyond\} & LoRA and FourierFT on Chronos, Moirai, and Lag-Llama (ICU vitals) & Matches or beats full fine-tuning using $\\approx 2\{,\}400$--$50\\text\{K\}$ parameters vs.\\ $8.3\\text\{M\}$ \\\\\
+\\addlinespace\
+Mantzura \\& Itzhaki~\\cite\{mantzura2026macro\} & Fine-tuned vs.\\ zero-shot TiRex, Toto, Chronos-2 on macro series & Minimal gain over zero-shot on short macroeconomic series \\\\\
+\\bottomrule\
+\\end\{tabularx\}\
+\\end\{table\}\
+\
+\\textbf\{Compute Accounting and Break-Even Analysis.\} While pretraining costs and raw inference speedups are reported (e.g., Chronos-Bolt achieving $>250\\times$ faster inference than original Chronos~\\cite\{amazon2024chronosbolt\}), no study reports full wall-clock training time, GPU hours, parameter counts, and the analytical break-even series count $N^\{*\} = C_\{\\text\{tune\}\} / (c_\{\\text\{loc\}\} - c_\{\\text\{inf\}\})$ comparing fine-tuned Chronos-Bolt-Small against local AutoETS/AutoARIMA and from-scratch LightGBM, PatchTST, and N-BEATS on identical hardware. Hyndman~\\cite\{hyndman2026evaluating\} highlights hosting latency, structural-break resilience, and stack maintenance as decisive operational factors omitted from accuracy leaderboards.\
+\
+\\textbf\{Validation-Weighted Ensembles and Covariates.\} Combining diverse forecasters consistently improves robustness~\\cite\{petropoulos2020simple,shchur2023autogluon\}. Modi and Pan~\\cite\{modi2025enhancing\} show that statistical residual correction and stacking improve foundation model forecasts, while Wang et al.~\\cite\{wang2026epidemic\} find weighted ensembles most reliable across epidemic waves. However, prior hybrids rely on fixed weights or test-set tuning rather than choosing a Vincentized quantile blending weight $w^\{*\}$ strictly on validation windows ($K=2$) inside the development region with provable pinball-loss and MASE convexity bounds. Finally, while covariate-aware models such as Chronos-2~\\cite\{ansari2025chronos2\} and TabPFN-TS~\\cite\{hoo2025tabpfn\} improve accuracy when exogenous drivers are available~\\cite\{shchur2025fevbench\}, univariate Chronos-Bolt can be paired directly with local AutoETS without altering the anchor architecture.\
+\
+\\section\{Common Failure Modes of Foundation Models\}\
+Six recurring failure modes appear across the TSFM literature:\
+\\begin\{enumerate\}[leftmargin=1.4em]\
+    \\item \\textbf\{Quantization and Scale Clipping:\} Tokenized models clip values outside $[-15s, +15s]$ and lose resolution on high-offset, low-variance signals~\\cite\{ansari2024chronos\}.\
+    \\item \\textbf\{Trend Underestimation:\} Exponential trends tend to plateau when context windows are short relative to trend curvature~\\cite\{ansari2024chronos\}.\
+    \\item \\textbf\{Intermittent and Spiky Series:\} Sparse demand, transport, and noisy environmental series frequently favor local state-space or task-specific deep models~\\cite\{ansari2024chronos,aksu2024gifteval\}.\
+    \\item \\textbf\{Autoregressive Error Accumulation:\} Step-by-step token sampling compounds errors and latency over long horizons, motivating direct multi-step patch heads in Chronos-Bolt and TimesFM~\\cite\{das2024timesfm,amazon2024chronosbolt\}.\
+    \\item \\textbf\{Missing Exogenous Covariates:\} Univariate checkpoints cannot exploit weather, calendar promotions, or policy interventions where exogenous drivers dominate~\\cite\{shchur2025fevbench\}.\
+    \\item \\textbf\{Out-of-Distribution Instability:\} Structural breaks and anomalous spikes can trigger erratic extrapolations, requiring human oversight and rigorous backtesting in operational deployments~\\cite\{das2024timesfm,hyndman2026evaluating\}.\
+\\end\{enumerate\}\
+\
+\\section\{Research Gap and Positioning\}\
+\\textbf\{Gap Statement.\} Although prior studies show that pretrained foundation models can match deep global forecasters in aggregate, no existing evaluation tests open Chronos-Bolt checkpoints (\\texttt\{chronos-bolt-small\} and \\texttt\{chronos-bolt-base\}) against reproduced, validation-tuned statistical, gradient-boosted, and deep baselines across six Chronos benchmark collections (M4 Hourly, M4 Daily, M4 Weekly, Monthly Tourism, NN5 Daily, and Exchange Rate) under a rolling-origin protocol ($W=3$, $3$ seeds) with a seed-aware claims rule, full GPU/CPU compute and break-even accounting ($N^\{*\}$), and a post-release leakage-free dataset (2025 Lahore $\\text\{PM\}_\{2.5\}$) paired with a pre-cutoff baseline (2023 Lahore $\\text\{PM\}_\{2.5\}$). Table~\\ref\{tab:gaps\} maps these five literature gaps directly to our experimental design.\
+\
+\\begin\{table\}[t]\
+\\centering\
+\\small\
+\\caption\{Summary of Literature Gaps and Corresponding Experimental Design Elements.\}\
+\\label\{tab:gaps\}\
+\\begin\{tabularx\}\{\\textwidth\}\{>\{\\raggedright\\arraybackslash\}p\{2.6cm\} >\{\\raggedright\\arraybackslash\}p\{3.9cm\} >\{\\raggedright\\arraybackslash\}p\{4.3cm\} >\{\\raggedright\\arraybackslash\}X\}\
+\\toprule\
+\\textbf\{Gap\} & \\textbf\{Literature Evidence\} & \\textbf\{What Is Missing\} & \\textbf\{Study Component\} \\\\\
+\\midrule\
+\\textbf\{G1.\} Baseline strength & Default statistical baselines and missing GBDTs~\\cite\{ansari2024chronos,olivares2025realistic,bergmeir2024llms\} & Shared rolling-origin evaluation with reproduced and validation-tuned Seasonal Naive, AutoETS, AutoARIMA, LightGBM, PatchTST, and N-BEATS & RQ1: Baseline reproduction and validation-tuned comparison on 6 benchmark datasets \\\\\
+\\addlinespace\
+\\textbf\{G2.\} Model-specific leakage & High corpus overlap across TSFMs~\\cite\{meyer2025leakage,aksu2024gifteval,qiao2026time\}; undocumented Bolt cutoff & Post-release dataset paired with pre-cutoff window from identical monitoring stations & RQ2: Paired 2023 vs.\\ 2025 Lahore $\\text\{PM\}_\{2.5\}$ Leakage Index ($LI_m$) \\& $DiD$ \\\\\
+\\addlinespace\
+\\textbf\{G3.\} Statistical resolution & Single test splits and narrow dataset-selection risks~\\cite\{roque2025cherry,shchur2025fevbench\} & Rolling origins, multi-seed variance, and a seed-aware claims rule with paired bootstrap CIs & $W=3$ rolling windows, seeds $\\\{0,1,2\\\}$, and $95\\%$ paired bootstrap CIs \\\\\
+\\addlinespace\
+\\textbf\{G4.\} Compute accounting & Accuracy-only fine-tuning claims without end-to-end cost~\\cite\{ansari2024chronos,hyndman2026evaluating\} & Wall-clock runtime, GPU hours, parameter counts, and break-even series threshold $N^\{*\}$ & RQ3: Full compute report and analytical break-even threshold $N^\{*\}$ \\\\\
+\\addlinespace\
+\\textbf\{G5.\} Leakage-free ensembling & Fixed-weight or test-tuned TSFM hybrids~\\cite\{modi2025enhancing,wang2026epidemic\} & Strictly validation-weighted quantile blend with analytical pinball-loss bounds & Proposed Chronos-Bolt + AutoETS Vincentized ensemble ($w^\{*\}$) \\\\\
+\\bottomrule\
+\\end\{tabularx\}\
+\\end\{table\}\
+\
+\\textbf\{Methodological Positioning.\} Combining Chronos-Bolt with AutoETS via validation-weighted Vincentization addresses G5 without GPU retraining, provides distribution-free pinball-loss and MASE guarantees, and preserves strict separation between development tuning and test evaluation.\
+\
+\\begin\{thebibliography\}\{52\}\
+\\bibitem\{aksu2024gifteval\} T.~Aksu, G.~Woo, J.~Liu \\emph\{et~al.\}, ``GIFT-Eval: A benchmark for general time series forecasting model evaluation,'' arXiv:2410.10393, 2024.\
+\\bibitem\{ansari2024chronos\} A.~F. Ansari, L.~Stella, C.~Turkmen \\emph\{et~al.\}, ``Chronos: Learning the language of time series,'' \\emph\{Trans. Mach. Learn. Res.\}, 2024.\
+\\bibitem\{ansari2025chronos2\} A.~F. Ansari \\emph\{et~al.\}, ``Chronos-2: From univariate to universal forecasting,'' arXiv:2510.15821, 2025.\
+\\bibitem\{assimakopoulos2000theta\} V.~Assimakopoulos and K.~Nikolopoulos, ``The theta model: A decomposition approach to forecasting,'' \\emph\{Int. J. Forecast.\}, vol.~16, no.~4, pp.~521--530, 2000.\
+\\bibitem\{auer2025tirex\} A.~Auer, P.~Podest, D.~Klotz \\emph\{et~al.\}, ``TiRex: Zero-shot forecasting across long and short horizons with enhanced in-context learning,'' in \\emph\{Proc. NeurIPS\}, 2025.\
+\\bibitem\{benidis2022deep\} K.~Benidis \\emph\{et~al.\}, ``Deep learning for time series forecasting: Tutorial and literature survey,'' \\emph\{ACM Comput. Surv.\}, vol.~55, no.~6, pp.~1--36, 2022.\
+\\bibitem\{bergmeir2024llms\} C.~Bergmeir, ``LLMs and foundational models: Not (yet) as good as hoped,'' \\emph\{Foresight: Int. J. Appl. Forecast.\}, no.~73, pp.~33--38, 2024.\
+\\bibitem\{challu2023nhits\} C.~Challu, K.~G. Olivares, B.~N. Oreshkin \\emph\{et~al.\}, ``N-HiTS: Neural hierarchical interpolation for time series forecasting,'' in \\emph\{Proc. AAAI\}, 2023.\
+\\bibitem\{amazon2024chronosbolt\} Amazon Science, ``Chronos-Bolt model card,'' Hugging Face, 2024. [Online]. Available: \\url\{https://huggingface.co/amazon/chronos-bolt-base\}\
+\\bibitem\{cohen2025toto\} B.~Cohen, E.~Khwaja \\emph\{et~al.\}, ``This time is different: An observability perspective on time series foundation models,'' in \\emph\{Proc. NeurIPS\}, 2025.\
+\\bibitem\{das2023tide\} A.~Das, W.~Kong, A.~Leach \\emph\{et~al.\}, ``Long-term forecasting with TiDE: Time-series dense encoder,'' \\emph\{Trans. Mach. Learn. Res.\}, 2023.\
+\\bibitem\{das2024timesfm\} A.~Das, W.~Kong, R.~Sen, and Y.~Zhou, ``A decoder-only foundation model for time-series forecasting,'' in \\emph\{Proc. ICML\}, 2024.\
+\\bibitem\{ekambaram2024ttm\} V.~Ekambaram \\emph\{et~al.\}, ``Tiny Time Mixers (TTMs): Fast pre-trained models for enhanced zero/few-shot forecasting of multivariate time series,'' in \\emph\{Proc. NeurIPS\}, 2024.\
+\\bibitem\{efron1979bootstrap\} B.~Efron, ``Bootstrap methods: Another look at the jackknife,'' \\emph\{Ann. Statist.\}, vol.~7, no.~1, pp.~1--26, 1979.\
+\\bibitem\{fleming1986geometric\} P.~J. Fleming and J.~J. Wallace, ``How not to lie with statistics: The correct way to summarize benchmark results,'' \\emph\{Commun. ACM\}, vol.~29, no.~3, pp.~218--221, 1986.\
+\\bibitem\{garza2022statsforecast\} F.~Garza, M.~Mergenthaler~Canseco, C.~Chall\\'u, and K.~G. Olivares, ``StatsForecast: Lightning fast forecasting with statistical and econometric models,'' in \\emph\{Proc. PyCon US\}, 2022.\
+\\bibitem\{godahewa2021monash\} R.~Godahewa, C.~Bergmeir, G.~I. Webb, R.~J. Hyndman, and P.~Montero-Manso, ``Monash time series forecasting archive,'' in \\emph\{Proc. NeurIPS Datasets and Benchmarks\}, 2021.\
+\\bibitem\{gneiting2007strictly\} T.~Gneiting and A.~E. Raftery, ``Strictly proper scoring rules, prediction, and estimation,'' \\emph\{J. Amer. Statist. Assoc.\}, vol.~102, no.~477, pp.~359--378, 2007.\
+\\bibitem\{gruver2023llmtime\} N.~Gruver, M.~Finzi, S.~Qiu, and A.~G. Wilson, ``Large language models are zero-shot time series forecasters,'' in \\emph\{Proc. NeurIPS\}, 2023.\
+\\bibitem\{gupta2024beyond\} D.~Gupta, A.~Bhatti, and S.~Parmar, ``Beyond LoRA: Exploring efficient fine-tuning techniques for time series foundational models,'' arXiv:2409.11302, 2024.\
+\\bibitem\{gupta2024lora\} D.~Gupta, A.~Bhatti, S.~Parmar \\emph\{et~al.\}, ``Low-rank adaptation of time series foundational models for out-of-domain modality forecasting,'' arXiv:2405.10216, 2024.\
+\\bibitem\{hewamalage2023forecast\} H.~Hewamalage, K.~Ackermann, and C.~Bergmeir, ``Forecast evaluation for data scientists: Common pitfalls and best practices,'' \\emph\{Data Min. Knowl. Discov.\}, vol.~37, pp.~788--832, 2023.\
+\\bibitem\{hoo2025tabpfn\} S.~B. Hoo, S.~M\\"uller, D.~Salinas, and F.~Hutter, ``From tables to time: Extending TabPFN-v2 to time series forecasting,'' arXiv:2501.02945, 2025.\
+\\bibitem\{hyndman2026evaluating\} R.~J. Hyndman, ``Evaluating time series foundation model claims,'' \\emph\{Hyndsight\}, Aug. 2026. [Online]. Available: \\url\{https://robjhyndman.com/hyndsight/foundation_models.html\}\
+\\bibitem\{hyndman2008forecast\} R.~J. Hyndman and Y.~Khandakar, ``Automatic time series forecasting: The forecast package for R,'' \\emph\{J. Stat. Softw.\}, vol.~27, no.~3, pp.~1--22, 2008.\
+\\bibitem\{hyndman2008ets\} R.~J. Hyndman, A.~B. Koehler, J.~K. Ord, and R.~D. Snyder, \\emph\{Forecasting with Exponential Smoothing: The State Space Approach\}. Springer, 2008.\
+\\bibitem\{januschowski2020criteria\} T.~Januschowski \\emph\{et~al.\}, ``Criteria for classifying forecasting methods,'' \\emph\{Int. J. Forecast.\}, vol.~36, no.~1, pp.~167--177, 2020.\
+\\bibitem\{jin2024timellm\} M.~Jin \\emph\{et~al.\}, ``Time-LLM: Time series forecasting by reprogramming large language models,'' in \\emph\{Proc. ICLR\}, 2024.\
+\\bibitem\{ke2017lightgbm\} G.~Ke \\emph\{et~al.\}, ``LightGBM: A highly efficient gradient boosting decision tree,'' in \\emph\{Proc. NeurIPS\}, 2017, pp.~3146--3154.\
+\\bibitem\{krause2026fuel\} J.~Krause \\emph\{et~al.\}, ``Foundation models for time series forecasting: Evidence from the fuel sector,'' \\emph\{J. Braz. Comput. Soc.\}, vol.~32, no.~1, pp.~1128--1143, 2026.\
+\\bibitem\{lim2021tft\} B.~Lim, S.~\\"O. Ar\{\\i\}k, N.~Loeff, and T.~Pfister, ``Temporal fusion transformers for interpretable multi-horizon time series forecasting,'' \\emph\{Int. J. Forecast.\}, vol.~37, no.~4, pp.~1748--1764, 2021.\
+\\bibitem\{liu2025sundial\} Y.~Liu \\emph\{et~al.\}, ``Sundial: A family of highly capable time series foundation models,'' in \\emph\{Proc. ICML\}, 2025.\
+\\bibitem\{liu2025moirai2\} C.~Liu, T.~Aksu, J.~Liu \\emph\{et~al.\}, ``Moirai 2.0: When less is more for time series forecasting,'' arXiv:2511.11698, 2025.\
+\\bibitem\{makridakis2022m5\} S.~Makridakis, E.~Spiliotis, and V.~Assimakopoulos, ``M5 accuracy competition: Results, findings, and conclusions,'' \\emph\{Int. J. Forecast.\}, vol.~38, no.~4, pp.~1346--1364, 2022.\
+\\bibitem\{mantzura2026macro\} A.~Mantzura and G.~Itzhaki, ``Do time series foundation models outperform traditional macroeconomic forecasting methods?'' Bank of Israel Research Brief, 2026.\
+\\bibitem\{meyer2025tsarena\} M.~Meyer, S.~Kaltenpoth, H.~Albers, K.~Zalipski, and O.~M\\"uller, ``TS-Arena: A live forecast pre-registration platform,'' arXiv:2512.20761, 2025.\
+\\bibitem\{meyer2025leakage\} M.~Meyer, S.~Kaltenpoth, K.~Zalipski, and O.~M\\"uller, ``Rethinking evaluation in the era of time series foundation models: (Un)known information leakage challenges,'' arXiv:2510.13654, 2025.\
+\\bibitem\{modi2025enhancing\} D.~D. Modi and R.~Pan, ``Enhancing transformer-based foundation models for time series forecasting via bagging, boosting and statistical ensembles,'' arXiv:2508.16641, 2025.\
+\\bibitem\{nie2023patchtst\} Y.~Nie, N.~H. Nguyen, P.~Sinthong, and J.~Kalagnanam, ``A time series is worth 64 words: Long-term forecasting with transformers,'' in \\emph\{Proc. ICLR\}, 2023.\
+\\bibitem\{olivares2025realistic\} K.~G. Olivares, M.~Wolff, and T.~Konstantinova, ``A more realistic evaluation of cross-frequency transfer learning and foundation forecasting models,'' arXiv:2509.19465, 2025.\
+\\bibitem\{oreshkin2020nbeats\} B.~N. Oreshkin, D.~Carpov, N.~Chapados, and Y.~Bengio, ``N-BEATS: Neural basis expansion analysis for interpretable time series forecasting,'' in \\emph\{Proc. ICLR\}, 2020.\
+\\bibitem\{petropoulos2020simple\} F.~Petropoulos and I.~Svetunkov, ``A simple combination of univariate models,'' \\emph\{Int. J. Forecast.\}, vol.~36, no.~1, pp.~110--115, 2020.\
+\\bibitem\{qiao2026time\} Z.~Qiao, S.~Pan, A.~Wang \\emph\{et~al.\}, ``It's TIME: Towards the next generation of time series forecasting benchmarks,'' in \\emph\{Proc. ICML\}, 2026.\
+\\bibitem\{rasul2023lagllama\} K.~Rasul, A.~Ashok, A.~R. Williams \\emph\{et~al.\}, ``Lag-Llama: Towards foundation models for probabilistic time series forecasting,'' arXiv:2310.08278, 2023.\
+\\bibitem\{roque2025cherry\} L.~Roque, C.~Soares, V.~Cerqueira \\emph\{et~al.\}, ``Cherry-picking in time series forecasting: How to select datasets to make your model shine,'' in \\emph\{Proc. AAAI\}, 2025.\
+\\bibitem\{salinas2020deepar\} D.~Salinas, V.~Flunkert, J.~Gasthaus, and T.~Januschowski, ``DeepAR: Probabilistic forecasting with autoregressive recurrent networks,'' \\emph\{Int. J. Forecast.\}, vol.~36, no.~3, pp.~1181--1191, 2020.\
+\\bibitem\{shchur2023autogluon\} O.~Shchur, A.~C. Turkmen, N.~Erickson \\emph\{et~al.\}, ``AutoGluon-TimeSeries: AutoML for probabilistic time series forecasting,'' in \\emph\{Proc. AutoML Conf.\}, 2023.\
+\\bibitem\{shchur2025fevbench\} O.~Shchur, A.~F. Ansari, C.~Turkmen \\emph\{et~al.\}, ``fev-bench: A realistic benchmark for time series forecasting,'' arXiv:2509.26468, 2025.\
+\\bibitem\{shi2025timemoe\} X.~Shi \\emph\{et~al.\}, ``Time-MoE: Billion-scale time series foundation models with mixture of experts,'' in \\emph\{Proc. ICLR\}, 2025.\
+\\bibitem\{wang2026epidemic\} D.~Wang, Y.~Li, and N.~Perra, ``From naive to foundation: Benchmarking models for epidemic forecasting,'' medRxiv preprint, 2026.\
+\\bibitem\{woo2024moirai\} G.~Woo, C.~Liu, A.~Kumar, C.~Xiong, S.~Savarese, and D.~Sahoo, ``Unified training of universal time series forecasting transformers,'' in \\emph\{Proc. ICML\}, 2024.\
+\\bibitem\{xue2024promptcast\} H.~Xue and F.~D. Salim, ``PromptCast: A new prompt-based learning paradigm for time series forecasting,'' \\emph\{IEEE Trans. Knowl. Data Eng.\}, vol.~36, no.~11, pp.~6851--6864, 2024.\
+\\bibitem\{zeng2023dlinear\} A.~Zeng, M.~Chen, L.~Zhang, and Q.~Xu, ``Are transformers effective for time series forecasting?'' in \\emph\{Proc. AAAI\}, 2023, pp.~11121--11128.\
+\\bibitem\{zhou2023onefitsall\} T.~Zhou, P.~Niu, X.~Wang, L.~Sun, and R.~Jin, ``One fits all: Power general time series analysis by pretrained LM,'' in \\emph\{Proc. NeurIPS\}, 2023.\
+\\end\{thebibliography\}\
+\
+\\end\{document\}}
