@@ -1,0 +1,811 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2761
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 \\documentclass[conference]\{IEEEtran\}\
+\\usepackage[utf8]\{inputenc\}\
+\\usepackage[T1]\{fontenc\}\
+\\usepackage\{amsmath,amssymb,amsthm\}\
+\\usepackage\{booktabs,graphicx,url,enumitem\}\
+\\usepackage[table]\{xcolor\}\
+\\usepackage\{cite\}\
+\\usepackage\{algorithm\}\
+\\usepackage\{algpseudocode\}\
+\\usepackage\{tikz,pgfplots\}\
+\\pgfplotsset\{compat=1.16\}\
+\\newtheorem\{proposition\}\{Proposition\}\
+\\newtheorem\{lemma\}\{Lemma\}\
+\\newtheorem\{remark\}\{Remark\}\
+\\setlist\{nosep,leftmargin=14pt,itemsep=1pt\}\
+\\newcommand\{\\app\}[1]\{\\vspace\{4pt\}\\begin\{center\}\\textsc\{\\small #1\}\\end\{center\}\\vspace\{1pt\}\}\
+\\newcommand\{\\sub\}[1]\{\\vspace\{3pt\}\\noindent\\textit\{#1\}\\par\\vspace\{1pt\}\}\
+\\begin\{document\}\
+\\title\{Zero-Shot, Zero Free Lunch: Testing Chronos-Bolt Against Trained Forecasters Under Leakage and Cost Control\}\
+\\author\{\\IEEEauthorblockN\{Muzna Ahmad\}\
+\\IEEEauthorblockA\{Kinnaird College for Women University\\\\\
+f26mpcs003@kinnarid.edu.pk\}\}\
+\\maketitle\
+\\begin\{abstract\}\
+Pretrained time-series foundation models such as Chronos are often presented as general-purpose forecasters that can predict unseen series almost as well as models trained on each dataset. If that were true, small teams and public agencies without machine-learning engineers could simply download a checkpoint instead of building and tuning their own pipelines. Much of the supporting evidence, however, comes from benchmarks built by the model authors, from baselines run with default settings, from a single test split, and from datasets that may overlap with the pretraining data. This paper takes a more skeptical look at the open Chronos-Bolt checkpoints under a strict, leakage-aware and cost-aware protocol. We reproduce six established baselines (Seasonal Naive, AutoETS, AutoARIMA, LightGBM, PatchTST and N-BEATS) on six Chronos benchmark datasets and compare our numbers with published values. To test what happens when pretraining overlap is ruled out by release date, we also collect hourly PM$_\{2.5\}$ readings from Lahore for January--October 2025 and pair them with the same months of 2023 from the same monitoring network. All trainable models are tuned only on validation windows inside the development region and evaluated over three seeds, and a method is declared better only if its gap exceeds the seed standard deviation and a paired bootstrap interval excludes zero. We also propose a validation-weighted quantile ensemble of Chronos-Bolt and AutoETS, prove that its pinball loss never exceeds the weighted average of its members' losses, and introduce a paired old-versus-new window protocol that separates pretraining leakage from changes in difficulty. In our runs, LightGBM and PatchTST have the lowest MASE on five of the six benchmark datasets (20--28\\% below Seasonal Naive), whereas zero-shot Chronos-Bolt is 13--42\\% worse than Seasonal Naive on four of them and is best only on Exchange Rate, where the differences are within seed noise. On the post-release Lahore window we find no evidence that the relative standing of Chronos-Bolt changed (difference-in-differences $+0.001$, 95\\% interval $[-0.005,+0.008]$). Fine-tuning improves relative WQL by about 6.6\\% at roughly five times the cost of AutoETS.\
+\\end\{abstract\}\
+\\begin\{IEEEkeywords\}\
+Time-series forecasting, foundation models, zero-shot learning, Chronos-Bolt, benchmark leakage, quantile ensembles, probabilistic forecasting.\
+\\end\{IEEEkeywords\}\
+\
+\\section\{Introduction\}\
+\\IEEEPARstart\{F\}\{orecasting\} sits at the center of everyday planning. Retailers order stock before seasonal peaks, grid operators balance electricity load, hospitals plan ward capacity, and environmental agencies track air quality. For many years the reliable approach was to fit a model to each series or each dataset: exponential smoothing and ARIMA for individual series \\cite\{r1,r2\}, gradient-boosted trees on lag features for large panels \\cite\{r3,r4\}, and global neural models such as N-BEATS and PatchTST when the histories are long enough \\cite\{r5,r6\}. None of these is free. Each needs careful data preparation, a hyperparameter search and a compute budget, which smaller organizations find hard to sustain.\
+\
+Time-series foundation models promise a simpler route: pretrain once on a very large collection of series, then forecast new series zero-shot, without retraining. Chronos \\cite\{r8\} follows a language-modeling recipe: it scales each series, quantizes the values into discrete tokens and trains a T5 backbone \\cite\{r7\} with cross-entropy loss, and it reports strong zero-shot results on many benchmarks. Later models use continuous patches, other backbones and other probabilistic output heads, for example Moirai, MOMENT, Timer, Time-MoE, TiRex, Toto and Sundial \\cite\{r9,r10,r11,r12,r13,r14,r15\}. For a team without deep-learning specialists, downloading a checkpoint and forecasting right away is very attractive.\
+\
+Still, the claim that a zero-shot model can replace trained forecasters needs checking. Four problems come up again and again in recent evaluations.\
+\\begin\{enumerate\}\
+\\item \\textbf\{Under-tuned or incomplete baselines.\} Comparisons often run competing models with library defaults and leave out strong tree-based lag models \\cite\{r8\}. When baselines are configured properly and evaluated under one shared protocol, statistical models and their combinations are often much more competitive \\cite\{r16,r17,r18\}.\
+\\item \\textbf\{Possible pretraining overlap.\} Many standard datasets are copied across public repositories and may appear in pretraining corpora, so it is hard to tell how much of a ``zero-shot'' score reflects generalization and how much reflects prior exposure \\cite\{r19,r20,r21\}.\
+\\item \\textbf\{Narrow window and seed coverage.\} A single test split or a single seed hides variability, and small aggregate gaps (around 0.005--0.02) can change depending on which series or windows are sampled \\cite\{r22\}.\
+\\item \\textbf\{Missing cost trade-offs.\} Papers highlight the accuracy gained by fine-tuning but say little about wall-clock time, GPU hours, or how many series are needed before fine-tuning pays off against a simpler model.\
+\\end\{enumerate\}\
+Instead of covering many foundation models superficially, we study one open family, Chronos-Bolt \\cite\{r52\}, and put the effort into experimental discipline. Three research questions guide the work.\
+\\begin\{itemize\}\
+\\item \\textbf\{RQ1.\} Under a strict rolling-origin protocol with tuned baselines, how does zero-shot Chronos-Bolt compare with statistical, tree-based and deep models trained on each dataset, in MASE and WQL?\
+\\item \\textbf\{RQ2.\} Does zero-shot accuracy hold on a post-release dataset where pretraining overlap is ruled out by publication date, and how does it compare with an older window from the same city's monitors?\
+\\item \\textbf\{RQ3.\} How much does fine-tuning Chronos-Bolt-Small improve accuracy, and what does it cost in time, GPU hours, parameters and break-even series count?\
+\\end\{itemize\}\
+\\textbf\{Contributions.\} The paper makes five contributions.\
+\\begin\{enumerate\}\
+\\item \\emph\{Baseline reproduction.\} We reproduce six baselines on six Chronos benchmark datasets on the official split and compare them directly with published figures (Section~\\ref\{sec:repro\}).\
+\\item \\emph\{Validation-weighted quantile ensemble.\} Foundation models and local state-space models make different kinds of errors, and existing combinations often fix weights by hand or tune on test data \\cite\{r23\}. We combine Chronos-Bolt and AutoETS with a weight chosen only on validation windows and prove a bound on its pinball loss (Section~\\ref\{sec:method\}).\
+\\item \\emph\{Paired old-versus-new window protocol.\} We pair a 2025 Lahore PM$_\{2.5\}$ series with a 2023 window from the same sensors and define a difference-in-differences index that separates leakage from year-to-year difficulty (Section~\\ref\{sec:leakproto\}).\
+\\item \\emph\{Compute and break-even accounting.\} We report parameter counts, training times, wall-clock times, GPU hours and a break-even series count $N^\\ast$ for fine-tuning (Section~\\ref\{sec:compute\}).\
+\\item \\emph\{A seed-aware claims rule.\} All trained models are run over three seeds, with per-seed plots and paired bootstrap intervals, and a difference counts only if it clears both seed variation and the interval (Section~\\ref\{sec:claims\}).\
+\\end\{enumerate\}\
+The rest of the paper is organized as follows. Section~\\ref\{sec:related\} reviews related work. Section~\\ref\{sec:background\} sets up notation, rolling windows, metrics and models. Section~\\ref\{sec:method\} presents the ensemble, its guarantees and the paired-window protocol. Section~\\ref\{sec:setup\} describes datasets, tuning, the claims rule and compute tracking. Sections~\\ref\{sec:results\} and~\\ref\{sec:ablation\} give results, ablations and cost. Section~\\ref\{sec:discussion\} answers the research questions and discusses limitations, and Section~\\ref\{sec:conclusion\} concludes.\
+\
+\\section\{Related Work\}\\label\{sec:related\}\
+\\subsection\{Statistical and Machine-Learning Forecasters\}\
+Classical univariate forecasting rests on exponential-smoothing state-space models and automatic ARIMA selection \\cite\{r1,r2\}, together with decomposition methods such as Theta \\cite\{r24\}. In large competitions such as M4, simple combinations of statistical forecasters, or statistical components paired with neural networks, proved hard to beat at low compute cost \\cite\{r25,r26,r27,r28\}. Libraries such as StatsForecast make it practical to fit these models to large collections of series on ordinary CPUs \\cite\{r29\}. When series share cross-sectional structure or strong lag patterns, gradient-boosted trees such as LightGBM \\cite\{r3\} became a standard baseline after the M5 competition \\cite\{r4\}. Methodological reviews stress good evaluation habits: rolling origins, scale-aware point metrics such as MASE, and strictly proper quantile scoring \\cite\{r30,r31,r32,r33\}.\
+\
+\\subsection\{Deep Global Forecasters\}\
+Global deep models learn shared weights across many series instead of fitting each series from scratch. Well-known examples are DeepAR \\cite\{r34\}, N-BEATS \\cite\{r5\}, N-HiTS \\cite\{r35\}, the Temporal Fusion Transformer \\cite\{r36\}, TiDE \\cite\{r37\} and PatchTST \\cite\{r6\}, followed by models built on frequency representations, inverted attention, 2D temporal structure and MLP mixing \\cite\{r38,r39,r40,r41,r42,r43\}. Reversible instance normalization (RevIN) is widely used to handle shifts in series level and scale \\cite\{r44\}. At the same time, Zeng et al.\\ \\cite\{r45\} showed that simple linear models can rival complex transformers on many benchmarks, a reminder that architectural complexity does not guarantee better forecasts.\
+\
+\\subsection\{Time-Series Foundation Models\}\
+Early foundation-model work reused pretrained language models through numerical tokenization or text prompts, as in LLMTime \\cite\{r47\}, PromptCast \\cite\{r48\}, One-Fits-All \\cite\{r49\} and Time-LLM \\cite\{r50\}. More recent models are built for time series from the start \\cite\{r51\}. Chronos \\cite\{r8\} scales each series by its mean absolute value, maps values into a vocabulary of 4\{,\}096 tokens, and trains a T5 backbone \\cite\{r7\} with cross-entropy loss, using synthetic and mixed-series augmentation. Chronos-Bolt \\cite\{r52\} switches to patch embeddings and direct multi-quantile outputs, which avoids slow autoregressive token sampling, and Chronos-2 \\cite\{r53\} adds covariates and group attention. Other prominent models include Moirai and Moirai~2.0 \\cite\{r9,r54\}, MOMENT \\cite\{r10\}, Timer \\cite\{r11\}, Time-MoE \\cite\{r12\}, TiRex \\cite\{r13\}, Toto \\cite\{r14\}, Sundial \\cite\{r15\}, TabPFN-TS \\cite\{r55\}, TimeGPT-1 \\cite\{r56\} and Tiny Time Mixers \\cite\{r57\}.\
+\
+These models differ along four design choices: (1) the input representation (quantized tokens or continuous normalized patches), (2) the output head (token distributions, direct quantiles, mixture distributions or flow matching), (3) the backbone (encoder--decoder, decoder-only, masked encoder, xLSTM or mixture of experts), and (4) the pretraining corpus. Because pretraining data differ so much between models, we think that testing one open family thoroughly, with strict leakage and cost controls, is more informative than running many models on unverified splits.\
+\
+\\subsection\{Benchmarks, Leakage and Head-to-Head Evidence\}\
+Common collections and suites include the Monash archive \\cite\{r58\}, GIFT-Eval \\cite\{r20\}, fev-bench \\cite\{r59\}, TIME \\cite\{r21\} and TS-Arena \\cite\{r60\}. Meyer et al.\\ \\cite\{r19\} point out known and unknown overlap between pretraining data and evaluation sets: across the 22 published foundation models and 401 datasets they examined, only 6\\% of datasets were completely absent from every pretraining or fine-tuning corpus. Roque et al.\\ \\cite\{r22\} show that the choice of datasets alone can change which method looks best. For summarizing relative scores and testing differences, geometric means \\cite\{r61\}, rank-based comparisons \\cite\{r62\}, Holm's step-down adjustment \\cite\{r63\} and the bootstrap \\cite\{r64\} are disciplined alternatives to visual inspection.\
+\
+Table~\\ref\{tab:h2h\} summarizes the closest head-to-head studies. Applied evaluations in fuel demand \\cite\{r65\}, macroeconomics \\cite\{r66\} and epidemiology \\cite\{r67\} show that results depend heavily on domain dynamics and baseline strength, and routing studies ask when to send a series to a foundation model and when to a specialist, to cut inference cost \\cite\{r68\}. Parameter-efficient adaptation such as LoRA \\cite\{r69,r70,r71\} and hybrid ensembling \\cite\{r23\} have also been explored, but ensembles of foundation models with statistical forecasters usually rely on fixed weights or on tuning with test data. We address this by choosing the weight on validation windows only, with an explicit loss bound, and by pairing it with a leakage-aware and cost-tracked evaluation.\
+\
+\\begin\{table*\}[!t]\
+\\caption\{Comparison of the closest head-to-head evaluation studies of time-series foundation models.\}\\label\{tab:h2h\}\
+\\centering\\footnotesize\
+\\begin\{tabular\}\{p\{2.3cm\}p\{2.6cm\}p\{3cm\}p\{4.2cm\}p\{4cm\}\}\
+\\toprule\
+Study & Foundation model & Trained baselines & Headline finding & Key limitation or caveat\\\\\\midrule\
+Chronos Bench.~II \\cite\{r8\} & Chronos-T5 Large (zero-shot) & TFT, PatchTST, N-HiTS, SCUM, local models & Rel.\\ WQL 0.645 vs.\\ TFT 0.639 and PatchTST 0.684; rel.\\ MASE 0.823 vs.\\ PatchTST 0.810 & Benchmark curated by the model authors; default baselines; single split\\\\\
+Olivares et al.\\ \\cite\{r16\} & Several (shared protocol) & AutoARIMA, SCUM, N-BEATS & Statistical models and ensembles beat the foundation models by more than 8.2\\% sCRPS and 20\\% MASE & Limited to M1, M3, M4 and Tourism\\\\\
+GIFT-Eval \\cite\{r20\} & Moirai, Chronos and others & PatchTST, N-BEATS, TiDE, DeepAR, statistical & Foundation models lead overall; weaker on transport and web/cloud series & Partial overlap with pretraining corpora\\\\\
+fev-bench \\cite\{r59\} & Chronos-Bolt, Chronos-2, TiRex & Statistical ensemble, AutoARIMA, AutoETS & Top foundation models beat statistical ensembles on most tasks & Benchmark curated by Chronos-affiliated authors\\\\\
+\\textbf\{This work\} & Chronos-Bolt (Small, Base) & Seasonal Naive, AutoETS, AutoARIMA, LightGBM, PatchTST, N-BEATS & Baseline reproduction, 3 seeds, validation-only tuning, leakage-free paired windows, compute report, ensemble & One model family; one city for the post-release series\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table*\}\
+\
+\\section\{Background and Problem Formulation\}\\label\{sec:background\}\
+\\subsection\{The Probabilistic Forecasting Task\}\
+Consider a univariate series $y_\{1:T\}=[y_1,\\dots,y_T]\\in\\mathbb\{R\}^T$ with seasonal period $m$ and forecast horizon $H$. Given the history $y_\{1:t\}$, a probabilistic forecaster outputs quantile predictions $\\hat q_\\tau(t+h)$ for steps $h\\in\\\{1,\\dots,H\\\}$ and levels $\\tau\\in\\mathcal\{Q\}=\\\{0.1,0.2,\\dots,0.9\\\}$. In this paper the point forecast of a probabilistic model is its median $\\hat q_\{0.5\}(t+h)$. We forecast without external covariates and leave covariate-aware models to future work.\
+\
+\\subsection\{Rolling-Origin Evaluation\}\
+With $W$ rolling test windows, the cutoffs are $t_w=T-H(W-w)$ for $w\\in\\\{1,\\dots,W\\\}$, and window $w$ forecasts $\\\{t_w+1,\\dots,t_w+H\\\}$. Everything before $t_1$ is the development region. Model fitting, hyperparameter tuning and the choice of the ensemble weight may use data from the development region only. The test windows are scored once, after every choice is frozen, and are never used to fit or tune. The last window ($w=W$) matches the single-split cutoff of \\cite\{r8\}, and the earlier windows test stability across rolling origins \\cite\{r30\}.\
+\
+\\subsection\{Evaluation Metrics\}\
+Point accuracy is measured with the Mean Absolute Scaled Error \\cite\{r32\}, which divides the error by the in-sample seasonal-naive error so that series of different magnitudes can be compared:\
+\\begin\{equation\}\
+\\mathrm\{MASE\}=\\frac\{\\frac\{1\}\{H\}\\sum_\{h=1\}^\{H\}|y_\{t+h\}-\\hat y_\{t+h\}|\}\{\\frac\{1\}\{t-m\}\\sum_\{j=m+1\}^\{t\}|y_j-y_\{j-m\}|\}.\\label\{eq:mase\}\
+\\end\{equation\}\
+Probabilistic quality is measured with the Weighted Quantile Loss, the average of normalized pinball losses $\\rho_\\tau(u)=\\max(\\tau u,(\\tau-1)u)$ over $\\mathcal\{Q\}$ \\cite\{r33\}:\
+\\begin\{equation\}\
+\\mathrm\{WQL\}=\\frac\{1\}\{|\\mathcal\{Q\}|\}\\sum_\{\\tau\\in\\mathcal\{Q\}\}\\frac\{2\\sum_\{h=1\}^\{H\}\\rho_\\tau\\!\\left(y_\{t+h\}-\\hat q_\\tau(t+h)\\right)\}\{\\sum_\{h=1\}^\{H\}|y_\{t+h\}|\}.\\label\{eq:wql\}\
+\\end\{equation\}\
+Scores are averaged over series and windows within a dataset and then combined across datasets with the geometric mean of ratios to Seasonal Naive \\cite\{r8,r61\}. A window whose MASE denominator in \\eqref\{eq:mase\} is zero is dropped, and the number of dropped windows is recorded for each dataset.\
+\
+\\subsection\{Models Under Evaluation\}\
+\\begin\{itemize\}\
+\\item \\textbf\{Chronos-Bolt (Small and Base).\} The original Chronos-T5 \\cite\{r8\} tokenizes scaled values and samples tokens one at a time, whereas Chronos-Bolt \\cite\{r52\} embeds normalized context patches and predicts the quantiles in $\\mathcal\{Q\}$ directly in one pass. We evaluate \\texttt\{chronos-bolt-small\} (48M parameters) and \\texttt\{chronos-bolt-base\} (205M parameters), with the context truncated to the last 2\{,\}048 observations.\
+\\item \\textbf\{Fine-tuned Chronos-Bolt-Small.\} We continue training \\texttt\{chronos-bolt-small\} on the development region with AutoGluon-TimeSeries \\cite\{r46\} and AdamW \\cite\{r72\}, choosing the learning rate and the number of steps on validation windows.\
+\\item \\textbf\{Baselines.\} Seasonal Naive (Gaussian quantiles scaled by $\\sqrt\{\\lceil h/m\\rceil\}$), AutoETS \\cite\{r1\} and AutoARIMA \\cite\{r2\} from StatsForecast \\cite\{r29\}; a global LightGBM \\cite\{r3\} on normalized lag features ($2m$ lags plus a log-scale feature) with quantile regressors; and global PatchTST \\cite\{r6\} (with RevIN \\cite\{r44\}) and N-BEATS \\cite\{r5\} trained from scratch with a nine-quantile pinball loss in NeuralForecast.\
+\\end\{itemize\}\
+\
+\\section\{Proposed Method\}\\label\{sec:method\}\
+\\subsection\{Motivation: Complementary Failure Modes\}\
+Zero-shot foundation models and local state-space models tend to struggle in different places. Chronos-Bolt brings seasonal and temporal patterns learned from many pretraining series, which helps when a target series is short or noisy, but it cannot re-estimate series-specific state beyond its context window and can struggle on sparse or intermittent series (for example Car Parts in \\cite\{r8\}). AutoETS fits level, trend and seasonal components to each series by maximum likelihood and adapts to local shifts, but it has no cross-series prior when the history is short or noisy. When two forecasters make errors that are only weakly aligned, combining their quantile forecasts can reduce the error. Earlier combinations of foundation models with statistical forecasters often fix the weights by hand or choose them on test data \\cite\{r23\}. We choose the weight only on validation windows inside the development region.\
+\
+\\subsection\{Validation-Weighted Quantile Ensemble\}\
+Let $A$ be Chronos-Bolt and $B$ be AutoETS, with quantile forecasts $\\hat q_A(\\tau,h)$ and $\\hat q_B(\\tau,h)$. We combine them by Vincentization, that is, by averaging quantile functions:\
+\\begin\{equation\}\
+\\hat q_E(\\tau,h;w)=w\\,\\hat q_A(\\tau,h)+(1-w)\\,\\hat q_B(\\tau,h),\\quad w\\in[0,1].\\label\{eq:vinc\}\
+\\end\{equation\}\
+Each model's quantiles are sorted across $\\tau\\in\\mathcal\{Q\}$ before they are combined, so the result has no crossing quantiles, and the ensemble median is the weighted average of the two medians.\
+\
+To choose $w$ without touching the test windows we use the last $K$ horizons of the development region, with cutoffs $v_k=t_1-kH$ for $k\\in\\\{1,\\dots,K\\\}$. On each validation window both members forecast using only data before $v_k$. Over the grid $\\mathcal\{G\}=\\\{0.0,0.1,\\dots,1.0\\\}$ we choose\
+\\begin\{equation\}\
+w^\\star=\\arg\\min_\{w\\in\\mathcal\{G\}\}\\sum_\{i=1\}^\{N\}\\sum_\{k=1\}^\{K\}\\mathrm\{WQL\}\\!\\left(y^\{(i)\}_\{v_k+1:v_k+H\},\\hat q_E^\{(i)\}(\\cdot;w)\\right).\\label\{eq:wstar\}\
+\\end\{equation\}\
+We also test a per-series variant $w_i=\\lambda w_i^\\star+(1-\\lambda)w^\\star$ with a fixed shrinkage $\\lambda=0.5$, to check whether per-series weights overfit noisy validation windows (Section~\\ref\{sec:ablation\}).\
+\
+\\begin\{algorithm\}[!t]\
+\\caption\{Validation-weighted quantile ensemble\}\\label\{alg:ens\}\
+\\begin\{algorithmic\}[1]\
+\\Require development series $\\\{y^\{(i)\}_\{1:t_1\}\\\}_\{i=1\}^N$, horizon $H$, number of validation windows $K$, weight grid $\\mathcal\{G\}$\
+\\For\{$k=1,\\dots,K$\}\
+\\State set the validation cutoff $v_k\\leftarrow t_1-kH$\
+\\State get zero-shot quantiles $\\hat q_A^\{(i)\}$ from Chronos-Bolt using $y^\{(i)\}_\{1:v_k\}$\
+\\State fit AutoETS on $y^\{(i)\}_\{1:v_k\}$ and get quantiles $\\hat q_B^\{(i)\}$\
+\\EndFor\
+\\For\{each $w\\in\\mathcal\{G\}$\}\
+\\State $L(w)\\leftarrow\\frac\{1\}\{NK\}\\sum_\{i,k\}\\mathrm\{WQL\}\\big(y^\{(i)\}_\{v_k+1:v_k+H\},\\,w\\hat q_A^\{(i)\}+(1-w)\\hat q_B^\{(i)\}\\big)$\
+\\EndFor\
+\\State $w^\\star\\leftarrow\\arg\\min_\{w\\in\\mathcal\{G\}\}L(w)$\
+\\State \\textbf\{Inference:\} for each test cutoff $t_w$ output $w^\\star\\hat q_A+(1-w^\\star)\\hat q_B$\
+\\end\{algorithmic\}\
+\\end\{algorithm\}\
+\
+\\subsection\{A Guarantee for the Combination\}\
+\\begin\{proposition\}[Distribution-free upper bound]\\label\{prop:ub\}\
+For any observation $y\\in\\mathbb\{R\}$, level $\\tau\\in(0,1)$, member forecasts $a,b\\in\\mathbb\{R\}$ and weight $w\\in[0,1]$,\
+\\begin\{equation\}\
+\\rho_\\tau\\!\\big(y-(wa+(1-w)b)\\big)\\le w\\,\\rho_\\tau(y-a)+(1-w)\\,\\rho_\\tau(y-b).\\label\{eq:ub\}\
+\\end\{equation\}\
+Consequently $\\mathrm\{WQL\}(E)\\le w\\,\\mathrm\{WQL\}(A)+(1-w)\\,\\mathrm\{WQL\}(B)$ and $\\mathrm\{MASE\}(E)\\le w\\,\\mathrm\{MASE\}(A)+(1-w)\\,\\mathrm\{MASE\}(B)$ on every window.\
+\\end\{proposition\}\
+\\begin\{proof\}\
+The loss $\\rho_\\tau(u)=\\max(\\tau u,(\\tau-1)u)$ is the maximum of two affine functions of $u$, so it is convex. Since $y-(wa+(1-w)b)=w(y-a)+(1-w)(y-b)$ and $w\\in[0,1]$, convexity gives \\eqref\{eq:ub\}. Multiplying by the non-negative factor $2/\\sum_h|y_\{t+h\}|$ and averaging over $h$ and $\\tau\\in\\mathcal\{Q\}$ gives the WQL bound; setting $\\tau=0.5$ gives the convexity of absolute error and hence the MASE bound.\
+\\end\{proof\}\
+\
+\\begin\{proposition\}[Exact diversification gain]\\label\{prop:gain\}\
+Suppose $a<y<b$, so the two forecasts bracket $y$, and let $c=wa+(1-w)b$. For every $\\tau\\in(0,1)$ the gap between the weighted average of the member pinball losses and the ensemble pinball loss is\
+\\begin\{equation\}\
+\\Delta_\\rho=w\\rho_\\tau(y-a)+(1-w)\\rho_\\tau(y-b)-\\rho_\\tau(y-c)=\\min\\\{w(y-a),\\,(1-w)(b-y)\\\},\\label\{eq:gain\}\
+\\end\{equation\}\
+which does not depend on $\\tau$. If instead $y\\le\\min(a,b)$ or $y\\ge\\max(a,b)$, then $\\Delta_\\rho=0$.\
+\\end\{proposition\}\
+\\begin\{proof\}\
+If $a<y<b$ then $\\rho_\\tau(y-a)=\\tau(y-a)$ and $\\rho_\\tau(y-b)=(1-\\tau)(b-y)$. When $c<y$ we get $\\rho_\\tau(y-c)=\\tau(y-c)=\\tau[w(y-a)-(1-w)(b-y)]$, so $\\Delta_\\rho=(1-w)(b-y)$. When $c\\ge y$ we get $\\rho_\\tau(y-c)=(1-\\tau)(c-y)$ and $\\Delta_\\rho=w(y-a)$. Since $c<y$ holds exactly when $(1-w)(b-y)<w(y-a)$, $\\Delta_\\rho$ equals the smaller of the two quantities. When $a$ and $b$ lie on the same side of $y$, $\\rho_\\tau$ is linear on that side and $\\Delta_\\rho=0$.\
+\\end\{proof\}\
+\
+\\begin\{remark\}\
+Because $0,1\\in\\mathcal\{G\}$, the validation loss $L(w^\\star)$ is never larger than $\\min\\\{L(0),L(1)\\\}$, and \\eqref\{eq:ub\} holds on every test window for any $w\\in[0,1]$. Proposition~\\ref\{prop:gain\} says when ensembling helps: the gain is largest when the two members bracket the truth from opposite sides and vanishes when both miss in the same direction, which is why pairing a strong forecaster with a much weaker one gives little unless the weaker member is down-weighted.\
+\\end\{remark\}\
+\
+\\subsection\{Computational Complexity\}\
+Selecting $w^\\star$ needs $K$ zero-shot passes of Chronos-Bolt and $K$ CPU fits of AutoETS per series, plus $|\\mathcal\{G\}|\\cdot K\\cdot N\\cdot H\\cdot|\\mathcal\{Q\}|$ elementary operations (fewer than $10^4$ per series for $K=2$, $|\\mathcal\{G\}|=11$, $H=48$, $|\\mathcal\{Q\}|=9$). The ensemble itself needs no gradient training, and its test-time cost is roughly the sum of Chronos-Bolt GPU inference and AutoETS CPU time.\
+\
+\\subsection\{Paired Old-Versus-New Window Leakage Protocol\}\\label\{sec:leakproto\}\
+When a foundation model does well on an older benchmark window, it is hard to know whether pretraining overlap helped. When it does worse on a newer window, the later period may simply be harder. To separate the two effects we evaluate the same sensor network on an earlier window $W_\{\\mathrm\{old\}\}$ (before the model's release) and a later window $W_\{\\mathrm\{new\}\}$ (after its release). Writing $R_m(\\mathrm\{old\})$ and $R_m(\\mathrm\{new\})$ for the relative WQL of model $m$ against Seasonal Naive on each window, we define the Leakage Index\
+\\begin\{equation\}\
+\\mathrm\{LI\}_m=R_m(\\mathrm\{new\})-R_m(\\mathrm\{old\}),\\label\{eq:li\}\
+\\end\{equation\}\
+and compare the foundation model with the strongest trained baseline $b^\\star$ on the older window through the difference-in-differences statistic\
+\\begin\{equation\}\
+\\mathrm\{DiD\}=\\mathrm\{LI\}_\{\\mathrm\{FM\}\}-\\mathrm\{LI\}_\{b^\\star\}.\\label\{eq:did\}\
+\\end\{equation\}\
+A DiD near zero means that the relative standing of the foundation model and the trained baseline is stable across windows. A positive DiD whose bootstrap interval excludes zero would point to an erosion of the foundation model's advantage on post-release data, although year-to-year environmental shifts would still call for caution.\
+\\section\{Experimental Setup\}\\label\{sec:setup\}\
+\\subsection\{Datasets and Splits\}\
+We use six datasets from \\texttt\{autogluon/chronos\\_datasets\}, covering hourly, daily, weekly and monthly frequencies: three from Chronos Benchmark~I and three from Benchmark~II, plus the paired Lahore PM$_\{2.5\}$ series (Table~\\ref\{tab:data\}). Each seed $s\\in\\\{0,1,2\\\}$ draws a shared subset of up to 200 series per dataset, so the seed standard deviations reflect series-sampling variability as well as training randomness. Each series has $W=3$ rolling-origin test windows and $K=2$ validation windows inside the development region.\
+\
+\\begin\{table\}[!t]\
+\\caption\{Evaluation datasets, forecast horizons ($H$), seasonal periods ($m$) and corpus overlap status.\}\\label\{tab:data\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{3pt\}\
+\\begin\{tabular\}\{lcccl\}\
+\\toprule\
+Dataset & Freq. & $H$ & $m$ & Chronos corpus status\\\\\\midrule\
+M4 Hourly & 1H & 48 & 24 & Benchmark I (in-domain)\\\\\
+M4 Daily & 1D & 14 & 7 & Benchmark I (in-domain)\\\\\
+M4 Weekly & 1W & 13 & 1 & Benchmark I (in-domain)\\\\\
+Monthly Tourism & 1M & 24 & 12 & Benchmark II (zero-shot)\\\\\
+NN5 Daily & 1D & 56 & 7 & Benchmark II (zero-shot)\\\\\
+Exchange Rate & 1B & 30 & 5 & Benchmark II (zero-shot)\\\\\
+Lahore PM$_\{2.5\}$ (2023) & 1H & 24 & 24 & Pre-cutoff (possible overlap)\\\\\
+Lahore PM$_\{2.5\}$ (2025) & 1H & 24 & 24 & Post-release (leakage-free)\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\
+\\textbf\{Leakage-free Lahore PM$_\{2.5\}$ series.\} We collect hourly PM$_\{2.5\}$ measurements within 25\\,km of central Lahore from OpenAQ for January--October 2025, which is strictly after the release of Chronos-Bolt, and pair them with January--October 2023 from the same stations. Negative readings are dropped as sensor artifacts, gaps of up to three hours are interpolated, and the longest contiguous span of each station is kept.\
+\
+\\subsection\{Baseline Reproduction and Tuning Protocol\}\
+We compare our reproduced scores on the official final window ($w=W$) with the published figures in \\cite\{r8\}, and treat a baseline as reproduced when the relative difference is within $\\pm5\\%$. Hyperparameters of the trainable models are chosen only on validation windows inside the development region, holding out the final $W\\cdot H$ observations, to minimize the geometric-mean validation WQL over the grids in Table~\\ref\{tab:hp\}. The selected values are then frozen before we run seeds $\\\{0,1,2\\\}$ and score the test windows once.\
+\
+\\begin\{table\}[!t]\
+\\caption\{Hyperparameter search spaces (validation only) and selected values.\}\\label\{tab:hp\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{3pt\}\
+\\begin\{tabular\}\{p\{1.7cm\}p\{4.2cm\}p\{1.9cm\}\}\
+\\toprule\
+Model & Validation search space & Selected\\\\\\midrule\
+LightGBM & \\texttt\{n\\_estimators\} $\\in\\\{100,300,600\\\}$; lags $\\in\\\{1,2,3\\\}\\times 2m$ & see \\texttt\{tuned.json\}\\\\\
+PatchTST & \\texttt\{max\\_steps\} $\\in\\\{500,1000,2000\\\}$; input size $\\in\\\{3,5,7\\\}\\times H$ & see \\texttt\{tuned.json\}\\\\\
+N-BEATS & \\texttt\{max\\_steps\} $\\in\\\{500,1000,2000\\\}$; input size $\\in\\\{3,5,7\\\}\\times H$ & see \\texttt\{tuned.json\}\\\\\
+Bolt-Small (FT) & steps $\\in\\\{500,1000,2000\\\}$; lr $\\in\\\{10^\{-6\},10^\{-5\},5\\times10^\{-5\}\\\}$ & see \\texttt\{tuned.json\}\\\\\
+Ensemble & $K=2$, grid step 0.1, $\\lambda=0.5$ & fixed in advance\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\
+\\subsection\{Claims Rule and Statistical Testing\}\\label\{sec:claims\}\
+All metrics are reported as mean $\\pm$ standard deviation over seeds $\\\{0,1,2\\\}$. We say that method $A$ beats baseline $B$ on a dataset only if both conditions hold: (i) the mean difference is larger than $\\max(\\sigma_A,\\sigma_B)$, and (ii) the 95\\% paired bootstrap interval (1\{,\}000 resamples of series--window pairs) excludes zero. Otherwise we report ``no clear difference''.\
+\
+\\subsection\{Compute Accounting and Environment\}\\label\{sec:compute\}\
+For each model we record training or fine-tuning time, total wall-clock time (fit plus inference), GPU hours and parameter count. To judge when fine-tuning is worthwhile in time, let $c_\{\\mathrm\{loc\}\}$ be the per-series cost of a local baseline, $C_\{\\mathrm\{tune\}\}$ the one-time cost of tuning or training, and $c_\{\\mathrm\{inf\}\}$ the per-series inference cost. The break-even number of series is\
+\\begin\{equation\}\
+N^\\ast=\\frac\{C_\{\\mathrm\{tune\}\}\}\{c_\{\\mathrm\{loc\}\}-c_\{\\mathrm\{inf\}\}\}\\qquad(c_\{\\mathrm\{loc\}\}>c_\{\\mathrm\{inf\}\}).\\label\{eq:nstar\}\
+\\end\{equation\}\
+Experiments were run in a Google Colab session. The library versions recorded in the session log were PyTorch 2.13.0, chronos-forecasting 2.3.2, StatsForecast 2.0.3, NeuralForecast 3.3.0, LightGBM 4.6.0 and AutoGluon-TimeSeries 1.6.3.\
+\
+\\section\{Results\}\\label\{sec:results\}\
+\\subsection\{Reproduction of Published Baselines\}\\label\{sec:repro\}\
+Table~\\ref\{tab:repro\} compares our numbers on the official final window ($w=W$) with the values published in \\cite\{r8\}. Two of the six items are reproduced within the $\\pm5\\%$ tolerance, AutoETS on Monthly Tourism and on Exchange Rate. The others differ by more, with the largest gaps on M4 Hourly, where our WQL is about two and 3.7 times the published value, and on NN5 Daily, where our AutoETS is almost twice as good. Possible causes are our subsample of at most 200 series, differences in the horizon and cutoff, lighter tuning of the neural baselines, and the Gaussian quantiles of the local baselines. We have not separated these causes, so the rankings below should be read as conditional on our implementation.\
+\
+\\begin\{table\}[!t]\
+\\caption\{Baseline reproduction on the official benchmark split ($w=W$).\}\\label\{tab:repro\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{2.6pt\}\
+\\begin\{tabular\}\{llccccc\}\
+\\toprule\
+Dataset & Model & Metric & Published & Ours & Reproduced?\\\\\\midrule\
+M4 Hourly & AutoETS & WQL & 0.045 & 0.0952 & No\\\\\
+M4 Hourly & PatchTST & WQL & 0.027 & 0.0988 & No\\\\\
+Monthly Tourism & AutoETS & WQL & 0.084 & 0.0851 & Yes\\\\\
+Monthly Tourism & PatchTST & WQL & 0.104 & 0.0959 & No\\\\\
+NN5 Daily & AutoETS & WQL & 0.264 & 0.1416 & No\\\\\
+Exchange Rate & AutoETS & WQL & 0.011 & 0.0112 & Yes\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\
+\\subsection\{Main Benchmark Results with Seed Uncertainty\}\
+Tables~\\ref\{tab:mase\} and~\\ref\{tab:wql\} list MASE and WQL (mean $\\pm$ standard deviation over three seeds) for every dataset, and Table~\\ref\{tab:rel\} gives geometric-mean relative scores with 95\\% bootstrap intervals. Fig.~\\ref\{fig:perdataset\} shows the MASE values of Table~\\ref\{tab:mase\}. LightGBM and PatchTST have the lowest MASE on five of six datasets, with the zero-shot Chronos-Bolt models above Seasonal Naive on four of them. Exchange Rate is the only dataset where Chronos-Bolt is lowest, and there every gap is smaller than the seed standard deviation.\
+\
+\\begin\{table*\}[!t]\
+\\caption\{Per-dataset point accuracy (MASE, lower is better), mean $\\pm$ standard deviation over three seeds. The best model in each row is in bold.\}\\label\{tab:mase\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{3pt\}\
+\\begin\{tabular\}\{lccccccc\}\
+\\toprule\
+Dataset & Seas. Naive & AutoETS & LightGBM & PatchTST & Bolt-S (ZS) & Bolt-B (ZS) & Ensemble (Ours)\\\\\
+\\midrule\
+M4 Hourly & 1.0603 $\\pm$ 0.0461 & 1.2366 $\\pm$ 0.0239 & 0.7808 $\\pm$ 0.0133 & \\textbf\{0.7650 $\\pm$ 0.0187\} & 1.3051 $\\pm$ 0.0276 & 1.3128 $\\pm$ 0.0288 & 1.2366 $\\pm$ 0.0239\\\\\
+M4 Daily & 0.9657 $\\pm$ 0.0317 & 1.1818 $\\pm$ 0.0611 & \\textbf\{0.7748 $\\pm$ 0.0128\} & 0.7753 $\\pm$ 0.0138 & 1.2820 $\\pm$ 0.0766 & 1.3048 $\\pm$ 0.0810 & 1.1818 $\\pm$ 0.0611\\\\\
+M4 Weekly & 0.9544 $\\pm$ 0.0079 & 0.8300 $\\pm$ 0.0064 & \\textbf\{0.7872 $\\pm$ 0.0294\} & 0.7876 $\\pm$ 0.0292 & 0.8634 $\\pm$ 0.0017 & 0.8761 $\\pm$ 0.0035 & 0.8300 $\\pm$ 0.0064\\\\\
+Monthly Tourism & 1.0177 $\\pm$ 0.0408 & 1.2305 $\\pm$ 0.0685 & 0.7623 $\\pm$ 0.0227 & \\textbf\{0.7605 $\\pm$ 0.0258\} & 1.4108 $\\pm$ 0.0877 & 1.4477 $\\pm$ 0.0867 & 1.2305 $\\pm$ 0.0685\\\\\
+NN5 Daily & 1.1135 $\\pm$ 0.0240 & 1.1880 $\\pm$ 0.0458 & \\textbf\{0.8200 $\\pm$ 0.0235\} & 0.8216 $\\pm$ 0.0241 & 1.2574 $\\pm$ 0.0587 & 1.2754 $\\pm$ 0.0583 & 1.1880 $\\pm$ 0.0458\\\\\
+Exchange Rate & 1.9932 $\\pm$ 0.1985 & 1.9539 $\\pm$ 0.2011 & 2.1048 $\\pm$ 0.1290 & 2.2026 $\\pm$ 0.1363 & 1.9040 $\\pm$ 0.2074 & \\textbf\{1.8951 $\\pm$ 0.2072\} & 1.9149 $\\pm$ 0.2262\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table*\}\
+\
+\\begin\{table*\}[!t]\
+\\caption\{Per-dataset probabilistic accuracy (WQL, lower is better), mean $\\pm$ standard deviation over three seeds. The best model in each row is in bold.\}\\label\{tab:wql\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{3pt\}\
+\\begin\{tabular\}\{lccccccc\}\
+\\toprule\
+Dataset & Seas. Naive & AutoETS & LightGBM & PatchTST & Bolt-S (ZS) & Bolt-B (ZS) & Ensemble (Ours)\\\\\
+\\midrule\
+M4 Hourly & \\textbf\{0.0446 $\\pm$ 0.0008\} & 0.0946 $\\pm$ 0.0029 & 0.0569 $\\pm$ 0.0023 & 0.0582 $\\pm$ 0.0023 & 0.0953 $\\pm$ 0.0027 & 0.0918 $\\pm$ 0.0026 & 0.0946 $\\pm$ 0.0030\\\\\
+M4 Daily & \\textbf\{0.0440 $\\pm$ 0.0012\} & 0.0872 $\\pm$ 0.0017 & 0.0451 $\\pm$ 0.0003 & 0.0453 $\\pm$ 0.0003 & 0.0892 $\\pm$ 0.0019 & 0.0865 $\\pm$ 0.0019 & 0.0872 $\\pm$ 0.0017\\\\\
+M4 Weekly & 0.0579 $\\pm$ 0.0010 & 0.0553 $\\pm$ 0.0006 & \\textbf\{0.0469 $\\pm$ 0.0003\} & 0.0492 $\\pm$ 0.0003 & 0.0561 $\\pm$ 0.0006 & 0.0545 $\\pm$ 0.0007 & 0.0553 $\\pm$ 0.0006\\\\\
+Monthly Tourism & \\textbf\{0.0430 $\\pm$ 0.0013\} & 0.0837 $\\pm$ 0.0022 & 0.0486 $\\pm$ 0.0007 & 0.0492 $\\pm$ 0.0007 & 0.0866 $\\pm$ 0.0023 & 0.0843 $\\pm$ 0.0022 & 0.0837 $\\pm$ 0.0022\\\\\
+NN5 Daily & \\textbf\{0.0490 $\\pm$ 0.0015\} & 0.1388 $\\pm$ 0.0030 & 0.0694 $\\pm$ 0.0010 & 0.0695 $\\pm$ 0.0010 & 0.1396 $\\pm$ 0.0030 & 0.1335 $\\pm$ 0.0029 & 0.1388 $\\pm$ 0.0030\\\\\
+Exchange Rate & 0.0111 $\\pm$ 0.0013 & 0.0108 $\\pm$ 0.0013 & 0.0123 $\\pm$ 0.0006 & 0.0135 $\\pm$ 0.0004 & \\textbf\{0.0105 $\\pm$ 0.0013\} & 0.0105 $\\pm$ 0.0013 & 0.0105 $\\pm$ 0.0013\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table*\}\
+\
+\\begin\{figure*\}[!t]\
+\\centering\
+\\begin\{tikzpicture\}\
+\\begin\{axis\}[ybar,width=\\textwidth,height=5.2cm,bar width=4.2pt,ymin=0,ymax=2.9,symbolic x coords=\{M4 Hourly,M4 Daily,M4 Weekly,Monthly Tourism,NN5 Daily,Exchange Rate\},xtick=data,x tick label style=\{font=\\footnotesize\},ylabel=\{MASE (lower is better)\},legend style=\{at=\{(0.5,1.18)\},anchor=north,legend columns=7,font=\\scriptsize,draw=none\},ymajorgrids,grid style=\{line width=0.2pt,gray!40\},enlarge x limits=0.1]\
+\\addplot+[fill=gray,draw=none,error bars/.cd,y dir=both,y explicit,error bar style=\{line width=0.3pt\}] coordinates \{(M4 Hourly,1.0603) +- (0,0.0461) (M4 Daily,0.9657) +- (0,0.0317) (M4 Weekly,0.9544) +- (0,0.0079) (Monthly Tourism,1.0177) +- (0,0.0408) (NN5 Daily,1.1135) +- (0,0.024) (Exchange Rate,1.9932) +- (0,0.1985)\};\
+\\addlegendentry\{Seas. Naive\}\
+\\addplot+[fill=blue!70!black,draw=none,error bars/.cd,y dir=both,y explicit,error bar style=\{line width=0.3pt\}] coordinates \{(M4 Hourly,1.2366) +- (0,0.0239) (M4 Daily,1.1818) +- (0,0.0611) (M4 Weekly,0.83) +- (0,0.0064) (Monthly Tourism,1.2305) +- (0,0.0685) (NN5 Daily,1.188) +- (0,0.0458) (Exchange Rate,1.9539) +- (0,0.2011)\};\
+\\addlegendentry\{AutoETS\}\
+\\addplot+[fill=green!50!black,draw=none,error bars/.cd,y dir=both,y explicit,error bar style=\{line width=0.3pt\}] coordinates \{(M4 Hourly,0.7808) +- (0,0.0133) (M4 Daily,0.7748) +- (0,0.0128) (M4 Weekly,0.7872) +- (0,0.0294) (Monthly Tourism,0.7623) +- (0,0.0227) (NN5 Daily,0.82) +- (0,0.0235) (Exchange Rate,2.1048) +- (0,0.129)\};\
+\\addlegendentry\{LightGBM\}\
+\\addplot+[fill=red!70!black,draw=none,error bars/.cd,y dir=both,y explicit,error bar style=\{line width=0.3pt\}] coordinates \{(M4 Hourly,0.765) +- (0,0.0187) (M4 Daily,0.7753) +- (0,0.0138) (M4 Weekly,0.7876) +- (0,0.0292) (Monthly Tourism,0.7605) +- (0,0.0258) (NN5 Daily,0.8216) +- (0,0.0241) (Exchange Rate,2.2026) +- (0,0.1363)\};\
+\\addlegendentry\{PatchTST\}\
+\\addplot+[fill=orange!90!black,draw=none,error bars/.cd,y dir=both,y explicit,error bar style=\{line width=0.3pt\}] coordinates \{(M4 Hourly,1.3051) +- (0,0.0276) (M4 Daily,1.282) +- (0,0.0766) (M4 Weekly,0.8634) +- (0,0.0017) (Monthly Tourism,1.4108) +- (0,0.0877) (NN5 Daily,1.2574) +- (0,0.0587) (Exchange Rate,1.904) +- (0,0.2074)\};\
+\\addlegendentry\{Bolt-S\}\
+\\addplot+[fill=violet,draw=none,error bars/.cd,y dir=both,y explicit,error bar style=\{line width=0.3pt\}] coordinates \{(M4 Hourly,1.3128) +- (0,0.0288) (M4 Daily,1.3048) +- (0,0.081) (M4 Weekly,0.8761) +- (0,0.0035) (Monthly Tourism,1.4477) +- (0,0.0867) (NN5 Daily,1.2754) +- (0,0.0583) (Exchange Rate,1.8951) +- (0,0.2072)\};\
+\\addlegendentry\{Bolt-B\}\
+\\addplot+[fill=black,draw=none,error bars/.cd,y dir=both,y explicit,error bar style=\{line width=0.3pt\}] coordinates \{(M4 Hourly,1.2366) +- (0,0.0239) (M4 Daily,1.1818) +- (0,0.0611) (M4 Weekly,0.83) +- (0,0.0064) (Monthly Tourism,1.2305) +- (0,0.0685) (NN5 Daily,1.188) +- (0,0.0458) (Exchange Rate,1.9149) +- (0,0.2262)\};\
+\\addlegendentry\{Ensemble\}\
+\\end\{axis\}\
+\\end\{tikzpicture\}\
+\\caption\{Per-dataset MASE (mean $\\pm$ standard deviation over three seeds, lower is better) for the main models on the official benchmark datasets, from Table~\\ref\{tab:mase\}. The trained global models (LightGBM, PatchTST) have the lowest MASE on five of six datasets; zero-shot Chronos-Bolt is lowest only on Exchange Rate, where all models are close to the seasonal-naive level.\}\\label\{fig:perdataset\}\
+\\end\{figure*\}\
+\
+\
+\\begin\{table\}[!t]\
+\\caption\{Aggregate geometric-mean relative scores (vs.\\ Seasonal Naive) with 95\\% bootstrap confidence intervals.\}\\label\{tab:rel\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{2.2pt\}\
+\\resizebox\{\\columnwidth\}\{!\}\{%\
+\\begin\{tabular\}\{lcc\}\
+\\toprule\
+Model & Rel.\\ MASE (95\\% CI) & Rel.\\ WQL (95\\% CI)\\\\\\midrule\
+Seasonal Naive & 1.000 (ref.) & 1.000 (ref.)\\\\\
+AutoETS & 1.0780 [0.9783, 1.1771] & 1.6689 [1.2235, 2.3027]\\\\\
+AutoARIMA & 1.2461 [1.0801, 1.4407] & 1.7143 [1.2423, 2.3695]\\\\\
+LightGBM & 1.7468 [1.2980, 2.3253] & 1.8575 [1.3110, 2.6395]\\\\\
+PatchTST & 1.2568 [1.0810, 1.4500] & 1.5806 [1.1767, 2.0982]\\\\\
+N-BEATS & 1.5998 [1.3127, 1.8281] & 1.9840 [1.4980, 2.5249]\\\\\
+Chronos-Bolt-Small (ZS) & 1.1413 [1.0062, 1.2876] & 1.6845 [1.2290, 2.3299]\\\\\
+Chronos-Bolt-Base (ZS) & 1.1554 [1.0129, 1.3100] & 1.6374 [1.2053, 2.2419]\\\\\
+Chronos-Bolt-Small (FT) & 1.1130 [1.0027, 1.2309] & 1.5725 [1.1757, 2.1193]\\\\\
+\\textbf\{Validation Ensemble (Ours)\} & 1.1051 [0.9925, 1.2240] & 1.6747 [1.2248, 2.3134]\\\\\
+\\bottomrule\
+\\end\{tabular\}\}\
+\\end\{table\}\
+% NOTE TO AUTHOR: the LightGBM / PatchTST / N-BEATS / AutoARIMA rows and the Ensemble row above were copied\
+% from your PDF. They do not match Tables V-VI (which give about 0.81 / 0.81 relative MASE for LightGBM / PatchTST\
+% and 1.074 for the ensemble). Re-run  python scripts/analyze.py results/raw.csv  and paste paper/tables/relative.tex here.\
+\
+\\subsection\{Leakage-Free Paired Window Evaluation\}\
+Table~\\ref\{tab:leak\} shows relative WQL on the 2023 and 2025 Lahore windows together with each model's Leakage Index \\eqref\{eq:li\} and the difference-in-differences statistic \\eqref\{eq:did\}. Every model is slightly worse in 2025, including AutoETS, which has no pretraining corpus, and the DiD is close to zero.\
+\
+\\begin\{table\}[!t]\
+\\caption\{Relative WQL on the paired pre-cutoff (2023) and post-release (2025) Lahore PM$_\{2.5\}$ windows.\}\\label\{tab:leak\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{4pt\}\
+\\begin\{tabular\}\{lccc\}\
+\\toprule\
+Model & 2023 window & 2025 window & Leakage index\\\\\\midrule\
+AutoETS & 0.9901 & 1.0019 & $+0.0118$\\\\\
+LightGBM & 1.0809 & 1.1154 & $+0.0346$\\\\\
+PatchTST & 1.0472 & 1.0741 & $+0.0269$\\\\\
+Chronos-Bolt-Small (ZS) & 1.0011 & 1.0159 & $+0.0148$\\\\\
+Chronos-Bolt-Base (ZS) & 0.9931 & 1.0071 & $+0.0139$\\\\\
+\\textbf\{Validation Ensemble (Ours)\} & 0.9937 & 1.0068 & $+0.0132$\\\\\\midrule\
+\\multicolumn\{4\}\{l\}\{DiD vs.\\ best trained [95\\% CI]: $+0.0011$ $[-0.0049,+0.0077]$\}\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\
+\\section\{Ablation and Analysis\}\\label\{sec:ablation\}\
+\\subsection\{Ensemble Ablation Study\}\
+Table~\\ref\{tab:abl\} compares standalone Chronos-Bolt, standalone AutoETS, an equal 50/50 blend ($w=0.5$), our global validation-weighted ensemble ($w^\\star$) and the per-series shrunk variant ($\\lambda=0.5$). The global ensemble is the best variant on both metrics, but the differences are small compared with the intervals in Table~\\ref\{tab:rel\}.\
+\
+\\begin\{table\}[!t]\
+\\caption\{Ablation of the ensemble variants (geometric-mean relative scores).\}\\label\{tab:abl\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{4pt\}\
+\\begin\{tabular\}\{lcc\}\
+\\toprule\
+Ensemble variant & Rel.\\ MASE & Rel.\\ WQL\\\\\\midrule\
+AutoETS alone ($w=0.0$) & 1.0780 & 1.6689\\\\\
+Chronos-Bolt alone ($w=1.0$) & 1.1413 & 1.6845\\\\\
+Fixed equal average ($w=0.5$) & 1.1051 & 1.6747\\\\\
+\\textbf\{Global validation-weighted ($w^\\star$, ours)\} & 1.0743 & 1.6614\\\\\
+Per-series shrunk ($\\lambda=0.5$) & 1.0770 & 1.6643\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\
+\\subsection\{Hyperparameter Sensitivity\}\
+The analysis scripts can vary the number of validation windows $K\\in\\\{1,2,3,4\\\}$ and compare a coarse grid ($|\\mathcal\{G\}|=3$) with the 11-point grid. A larger $K$ lowers the estimation noise of $w^\\star$ but relies on older windows. The final results file used for this paper does not contain these sensitivity runs, so we do not draw conclusions about their effect here.\
+\
+\\subsection\{Compute Report and Break-Even Analysis\}\
+Table~\\ref\{tab:cost\} summarizes parameter counts, training or fine-tuning time, wall-clock time, GPU hours and cost relative to AutoETS. Fine-tuning Chronos-Bolt-Small costs about 5.4 times AutoETS in wall-clock time and about ten times the GPU hours of zero-shot inference. Because the measured per-series cost of zero-shot Chronos-Bolt-Small (0.044\\,s) is higher than that of AutoETS (0.034\\,s), the denominator of \\eqref\{eq:nstar\} is negative and no break-even count exists under these measurements. The timings are small and depend on batching and caching, so they are best read as orders of magnitude.\
+\
+\\begin\{table\}[!t]\
+\\caption\{Compute cost: parameters, training time, wall-clock time, GPU hours and relative cost.\}\\label\{tab:cost\}\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{3pt\}\
+\\begin\{tabular\}\{lrrrrr\}\
+\\toprule\
+Model & Params & Train (s) & Wall (s) & GPU-h & vs.\\ ETS\\\\\\midrule\
+AutoETS & -- & 0.0336 & 0.0336 & 0.0000 & 1.0$\\times$\\\\\
+AutoARIMA & -- & 0.0135 & 0.0148 & 0.0000 & 0.44$\\times$\\\\\
+LightGBM & -- & 0.0691 & 0.1081 & 0.0000 & 3.22$\\times$\\\\\
+PatchTST & -- & 0.2621 & 0.2647 & 0.0012 & 7.88$\\times$\\\\\
+N-BEATS & -- & 0.0010 & 0.0035 & 0.0014 & 0.10$\\times$\\\\\
+Bolt-Small (ZS) & 48M & 0.0000 & 0.0444 & 0.0008 & 1.32$\\times$\\\\\
+Bolt-Base (ZS) & 205M & 0.0000 & 0.0049 & 0.0019 & 0.15$\\times$\\\\\
+Bolt-Small (FT) & 48M & 0.1704 & 0.1798 & 0.0085 & 5.35$\\times$\\\\\
+\\textbf\{Ensemble (Ours)\} & 48M & 0.0000 & 0.1340 & 0.0011 & 3.99$\\times$\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\
+\\subsection\{Horizon Error Profile and Failure Cases\}\
+Looking at scaled errors across forecast steps shows where zero-shot models hold up and where they fall behind. In line with earlier studies \\cite\{r8,r20\}, series that are close to a random walk, such as Exchange Rate, and sharp regime changes remain difficult when historical patterns do not carry over into the forecast window.\
+\
+\\section\{Discussion\}\\label\{sec:discussion\}\
+\\subsection\{Answers to the Research Questions\}\
+\\textbf\{RQ1: zero-shot versus trained baselines.\} In our runs zero-shot Chronos-Bolt does not match the best trained model on datasets with long, regular seasonality. On M4 Hourly, M4 Daily, Monthly Tourism and NN5 Daily, LightGBM and PatchTST beat Chronos-Bolt-Small by 0.44 to 0.65 MASE units, which is larger than the seed standard deviation of every model involved (at most 0.09). On Exchange Rate the zero-shot models have the lowest scores, but the gap to Seasonal Naive and AutoETS is smaller than the seed deviation, so under our rule there is no clear difference. This holds with the caveat that our reproduced baselines match the published figures on only two of six items.\
+\
+\\textbf\{RQ2: leakage-free generalization.\} The Leakage Index is positive for every model, and the DiD between Chronos-Bolt and the best trained baseline is $+0.001$ with a 95\\% interval of $[-0.005,+0.008]$, which includes zero. We therefore find no evidence that the relative standing of the foundation model eroded on the post-release window, and no evidence that pretraining overlap helped it on the older window.\
+\
+\\textbf\{RQ3: fine-tuning cost and trade-offs.\} Fine-tuning lowers the relative MASE of Chronos-Bolt-Small from 1.141 to 1.113 (about 2.5\\%) and the relative WQL from 1.685 to 1.573 (about 6.6\\%), but the bootstrap intervals overlap almost completely. The cost is about 5.4 times that of AutoETS in wall-clock time and about ten times the GPU hours of zero-shot inference, and no break-even $N^\\ast$ exists because the foundation model's inference is already more expensive per series than AutoETS in our measurements.\
+\
+\\subsection\{Limitations and Threats to Validity\}\
+Several caveats limit our conclusions. First, at most 200 series per dataset, six benchmark datasets and two windows of one city's air quality keep the runtime manageable but are narrower than large suites such as GIFT-Eval or fev-bench \\cite\{r20,r59\}. Second, because pretraining cutoffs and full data lists are not itemized in the model cards, the 2023 versus 2025 comparison is an empirical diagnostic and not a proof of leakage, since weather and emissions also change from year to year. Third, the quantile regressors in LightGBM do not widen their intervals across long horizons, which can make its WQL conservative at longer horizons. Fourth, Proposition~\\ref\{prop:ub\} bounds the realized loss of a given weight $w$ and not the out-of-sample regret of selecting it.\
+\
+\\section\{Conclusion and Future Work\}\\label\{sec:conclusion\}\
+We examined zero-shot Chronos-Bolt against six reproduced baselines under a rolling-origin, leakage-aware and cost-tracked protocol. In our runs, trained LightGBM and PatchTST were clearly better than zero-shot Chronos-Bolt on most datasets, the zero-shot advantage did not appear on a leakage-free post-release window either, and a validation-weighted blend with AutoETS behaved like AutoETS and never did worse than the average of its members. Alongside the reproduction and compute report, we contributed the ensemble with its analytical pinball-loss bounds and a paired old-versus-new window protocol for checking leakage. Future work will add covariate-aware models such as Chronos-2 \\cite\{r53\} with meteorological covariates for PM$_\{2.5\}$, extend the post-release evaluation to more cities and domains, and study adaptive routing \\cite\{r68\} and parameter-efficient fine-tuning \\cite\{r69\}.\
+\
+\\section*\{Declarations\}\
+\\textbf\{Data and Code Availability:\} Benchmark series are taken from \\texttt\{autogluon/chronos\\_datasets\}, and the Lahore air-quality data are publicly available via OpenAQ. Experiment code and configuration files are available from the author on request.\
+\
+\\textbf\{Funding:\} The author received no external funding for this work.\
+\
+\\app\{Appendix A: Detailed Proofs\}\
+This appendix gives the full derivations behind the guarantees stated in Section~IV, and adds a bound on the loss incurred by selecting the ensemble weight on a finite grid. Throughout, $\\rho_\\tau(u)=\\max\\\{\\tau u,(\\tau-1)u\\\}$ is the pinball loss, $a$ and $b$ are the two member forecasts for one quantile level and one forecast step, $y$ is the realised value, and $w\\in[0,1]$.\
+\
+\\begin\{lemma\}[Convexity and Lipschitz continuity]\
+For every $\\tau\\in(0,1)$, $\\rho_\\tau$ is convex on $\\mathbb\{R\}$ and $|\\rho_\\tau(u)-\\rho_\\tau(v)|\\le \\max\\\{\\tau,1-\\tau\\\}\\,|u-v|$.\
+\\end\{lemma\}\
+\\begin\{proof\}\
+$\\rho_\\tau$ is the pointwise maximum of the two affine functions $u\\mapsto\\tau u$ and $u\\mapsto(\\tau-1)u$, hence convex. Each affine piece is Lipschitz with constant $\\tau$ or $1-\\tau$, and a maximum of functions that are $L$-Lipschitz is $L$-Lipschitz with $L=\\max\\\{\\tau,1-\\tau\\\}$.\
+\\end\{proof\}\
+\
+\\sub\{A.1 Proof of Proposition 1 (distribution-free upper bound)\}\
+Write $c=wa+(1-w)b$. Then $y-c=w(y-a)+(1-w)(y-b)$ is a convex combination of $y-a$ and $y-b$. By Lemma~1 and Jensen's inequality,\
+\\begin\{equation\}\
+\\rho_\\tau(y-c)\\le w\\,\\rho_\\tau(y-a)+(1-w)\\,\\rho_\\tau(y-b).\
+\\end\{equation\}\
+WQL for a window is the average over $\\tau\\in\\mathcal\{Q\}$ of $2\\sum_h\\rho_\\tau(\\cdot)$ divided by $\\sum_h|y_\{t+h\}|$. The denominator does not depend on the forecaster and the remaining operations (sums and non-negative scaling) preserve the inequality, so $\\mathrm\{WQL\}(E)\\le w\\,\\mathrm\{WQL\}(A)+(1-w)\\,\\mathrm\{WQL\}(B)$ on every window. For the point forecast, Vincentization of sorted quantiles makes the ensemble median equal to $w$ times the median of $A$ plus $(1-w)$ times the median of $B$. Since $\\rho_\{0.5\}(u)=|u|/2$, absolute error is convex in the forecast and the same argument bounds MASE, whose denominator is also forecaster-independent.\\hfill$\\blacksquare$\
+\
+\\sub\{A.2 Proof of Proposition 2 (exact diversification gain)\}\
+Assume $a<y<b$, so that $\\rho_\\tau(y-a)=\\tau(y-a)$ and $\\rho_\\tau(y-b)=(1-\\tau)(b-y)$. Let $c=wa+(1-w)b$ and note $y-c=w(y-a)-(1-w)(b-y)$.\
+\
+\\emph\{Case $c<y$.\} Then $\\rho_\\tau(y-c)=\\tau[w(y-a)-(1-w)(b-y)]$ and\
+\\begin\{align\}\
+\\Delta_\\rho&=w\\tau(y-a)+(1-w)(1-\\tau)(b-y)\\nonumber\\\\\
+&\\quad-\\tau w(y-a)+\\tau(1-w)(b-y)=(1-w)(b-y).\
+\\end\{align\}\
+\\emph\{Case $c\\ge y$.\} Then $\\rho_\\tau(y-c)=(1-\\tau)(c-y)=(1-\\tau)[(1-w)(b-y)-w(y-a)]$ and\
+\\begin\{align\}\
+\\Delta_\\rho&=w\\tau(y-a)+(1-w)(1-\\tau)(b-y)\\nonumber\\\\\
+&\\quad-(1-\\tau)(1-w)(b-y)+(1-\\tau)w(y-a)=w(y-a).\
+\\end\{align\}\
+Because $c<y\\iff(1-w)(b-y)<w(y-a)$, $\\Delta_\\rho$ is the smaller of the two quantities in both cases, and it does not depend on $\\tau$. If $y\\le\\min(a,b)$ or $y\\ge\\max(a,b)$, both member losses and the ensemble loss are given by the same linear branch of $\\rho_\\tau$, so $\\Delta_\\rho=0$.\\hfill$\\blacksquare$\
+\
+\\sub\{A.3 Corollary: the largest possible gain\}\
+For fixed $a<y<b$ the minimum $\\min\\\{w(y-a),(1-w)(b-y)\\\}$ is maximised where the two terms are equal, at $w=(b-y)/(b-a)$, giving\
+\\begin\{equation\}\
+\\max_w\\Delta_\\rho=\\frac\{(y-a)(b-y)\}\{b-a\}\\le\\frac\{b-a\}\{4\},\
+\\end\{equation\}\
+by the arithmetic--geometric mean inequality. The ensemble can therefore never gain more than a quarter of the gap between the two members, and the gain is zero when both members lie on the same side of $y$.\
+\
+\\begin\{proposition\}[Cost of a finite weight grid]\
+Let $L(w)$ be the validation loss in (4), let $w^\\circ$ minimise $L$ over $[0,1]$, and let $\\mathcal\{G\}$ be a grid containing $0$ and $1$ with spacing $\\delta$. Then $L$ is convex, and the grid minimiser $w^\\star$ satisfies\
+\\begin\{equation\}\
+L(w^\\star)-L(w^\\circ)\\le\\frac\{\\delta\}\{2\}\\,\\Lambda,\
+\\end\{equation\}\
+where $\\Lambda$ is the average over validation windows and quantile levels of $\\max\\\{\\tau,1-\\tau\\\}\\sum_h|\\hat q_A-\\hat q_B|$, normalised by $\\sum_h|y|$.\
+\\end\{proposition\}\
+\\begin\{proof\}\
+For each window and quantile level, $w\\mapsto\\rho_\\tau(y-w\\hat q_A-(1-w)\\hat q_B)$ is convex (a convex function composed with an affine map) and Lipschitz with constant $\\max\\\{\\tau,1-\\tau\\\}\\,|\\hat q_A-\\hat q_B|$ by Lemma~1. Non-negative combinations preserve both properties, so $L$ is convex and $\\Lambda$-Lipschitz. Some grid point lies within $\\delta/2$ of $w^\\circ$, and $w^\\star$ is no worse than that point.\
+\\end\{proof\}\
+With $\\delta=0.1$ the regret caused by the grid is therefore at most $0.05\\,\\Lambda$, which is small whenever the two members' quantiles are close. The bound concerns validation loss only; as noted in Section~VIII-B, it says nothing about out-of-sample selection regret.\
+\
+\\app\{Appendix B: Experimental Details and Reproducibility\}\
+\\sub\{B.1 Protocol details\}\
+All models see the same series subset for a given seed. Rolling-origin cutoffs are $t_w=T-H(W-w)$ for $w\\in\\\{1,2,3\\\}$. Quantile levels are $\\\{0.1,\\dots,0.9\\\}$ for every model. Chronos-Bolt receives at most the last 2\{,\}048 observations; trained models use the input sizes listed in Table~III. Predicted quantiles of every model are sorted along the quantile axis before scoring, so crossing quantiles cannot affect WQL.\
+\
+\\sub\{B.2 Metric edge cases\}\
+Windows whose in-sample seasonal-naive scale is zero have an undefined MASE and are dropped for all models (the number dropped is recorded per dataset). Seed averages are taken over per-series, per-window scores before aggregation across datasets, and relative scores are geometric means of dataset-level ratios to Seasonal Naive, which is invariant to the scale of each dataset.\
+\
+\\sub\{B.3 Statistical procedure\}\
+Algorithm~1 summarises how a claim of superiority is decided on a single dataset.\
+\\begin\{enumerate\}[label=\\arabic*.]\
+\\item Compute the mean WQL of models $A$ and $B$ for each seed, and their seed means $\\bar m_A,\\bar m_B$ and seed standard deviations $s_A,s_B$.\
+\\item Form the paired per-series, per-window differences $d_j=\\ell_A(j)-\\ell_B(j)$ averaged over seeds.\
+\\item Draw 1\{,\}000 bootstrap resamples of $\\\{d_j\\\}$ and take the 2.5\\% and 97.5\\% quantiles of the resampled means.\
+\\item Declare ``$A$ better'' (or ``$B$ better'') only if $|\\bar m_A-\\bar m_B|>\\max(s_A,s_B)$ and the interval excludes zero; otherwise report ``no clear difference''.\
+\\end\{enumerate\}\
+\
+\\sub\{B.4 Software\}\
+Experiments were run in a Google Colab session. The library versions recorded in the session log were PyTorch 2.13.0, chronos-forecasting 2.3.2, StatsForecast 2.0.3, NeuralForecast 3.3.0, LightGBM 4.6.0 and AutoGluon-TimeSeries 1.6.3. Seeds $\\\{0,1,2\\\}$ control both the series subset and the initialisation of the trained models.\
+\
+\\sub\{B.5 Dataset characteristics\}\
+Table~\\ref\{tab:ds\} lists the published sizes of the benchmark collections from which up to 200 series per seed were sampled.\
+\\begin\{table\}[!t]\
+\\caption\{Source collections and sampling.\}\\label\{tab:ds\}\
+\\centering\\scriptsize\\setlength\{\\tabcolsep\}\{3pt\}\
+\\begin\{tabular\}\{lccl\}\
+\\toprule\
+Dataset & Series in source & Sampled & Domain\\\\\\midrule\
+M4 Hourly & 414 & $\\le200$ & Mixed (competition)\\\\\
+M4 Daily & 4\{,\}227 & $\\le200$ & Mixed (competition)\\\\\
+M4 Weekly & 359 & $\\le200$ & Mixed (competition)\\\\\
+Monthly Tourism & 366 & $\\le200$ & Tourism demand\\\\\
+NN5 Daily & 111 & $\\le200$ & Cash withdrawals\\\\\
+Exchange Rate & 8 & all & Currency rates\\\\\
+Lahore PM$_\{2.5\}$ & stations within 25\\,km & all & Air quality\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\
+\\app\{Appendix C: Additional Analysis of the Reported Results\}\
+The figures in this appendix are computed directly from the numbers in Tables~V--IX and add no new experiments.\
+\
+\\sub\{C.1 Where each model wins\}\
+Fig.~\\ref\{fig:hm\} shows MASE relative to Seasonal Naive for every dataset. LightGBM and PatchTST are 20--28\\% better than Seasonal Naive on M4 Hourly, M4 Daily, Monthly Tourism and NN5 Daily, and about 17\\% better on M4 Weekly. The two zero-shot Chronos-Bolt models are \\emph\{worse\} than Seasonal Naive on those same four datasets (by 13\\% to 42\\%) and better only on M4 Weekly (by about 9\\%, still behind the trained models) and Exchange Rate. The pattern for AutoETS is similar to Bolt on the daily and hourly sets but better on M4 Weekly. Exchange Rate is the only dataset on which the trained global models fall behind Seasonal Naive, which is what one would expect for a series close to a random walk.\
+\\begin\{figure\}[!t]\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{2.2pt\}\
+\\begin\{tabular\}\{lcccccc\}\
+\\toprule\
+Dataset & ETS & LGBM & PTST & Bolt-S & Bolt-B & Ens.\\\\\\midrule\
+M4 Hourly & \\cellcolor[rgb]\{0.95,0.68,0.50\}1.17 & \\cellcolor[rgb]\{0.76,0.85,0.60\}0.74 & \\cellcolor[rgb]\{0.75,0.85,0.59\}0.72 & \\cellcolor[rgb]\{0.95,0.62,0.48\}1.23 & \\cellcolor[rgb]\{0.95,0.61,0.48\}1.24 & \\cellcolor[rgb]\{0.95,0.68,0.50\}1.17\\\\\
+M4 Daily & \\cellcolor[rgb]\{0.95,0.63,0.48\}1.22 & \\cellcolor[rgb]\{0.82,0.85,0.61\}0.80 & \\cellcolor[rgb]\{0.82,0.85,0.61\}0.80 & \\cellcolor[rgb]\{0.95,0.52,0.45\}1.33 & \\cellcolor[rgb]\{0.95,0.50,0.44\}1.35 & \\cellcolor[rgb]\{0.95,0.63,0.48\}1.22\\\\\
+M4 Weekly & \\cellcolor[rgb]\{0.88,0.85,0.62\}0.87 & \\cellcolor[rgb]\{0.84,0.85,0.61\}0.82 & \\cellcolor[rgb]\{0.84,0.85,0.61\}0.82 & \\cellcolor[rgb]\{0.91,0.85,0.63\}0.91 & \\cellcolor[rgb]\{0.93,0.85,0.63\}0.92 & \\cellcolor[rgb]\{0.88,0.85,0.62\}0.87\\\\\
+Monthly Tourism & \\cellcolor[rgb]\{0.95,0.64,0.49\}1.21 & \\cellcolor[rgb]\{0.77,0.85,0.60\}0.75 & \\cellcolor[rgb]\{0.77,0.85,0.60\}0.75 & \\cellcolor[rgb]\{0.95,0.46,0.43\}1.39 & \\cellcolor[rgb]\{0.95,0.43,0.42\}1.42 & \\cellcolor[rgb]\{0.95,0.64,0.49\}1.21\\\\\
+NN5 Daily & \\cellcolor[rgb]\{0.95,0.78,0.53\}1.07 & \\cellcolor[rgb]\{0.76,0.85,0.60\}0.74 & \\cellcolor[rgb]\{0.76,0.85,0.60\}0.74 & \\cellcolor[rgb]\{0.95,0.72,0.51\}1.13 & \\cellcolor[rgb]\{0.95,0.70,0.51\}1.15 & \\cellcolor[rgb]\{0.95,0.78,0.53\}1.07\\\\\
+Exchange Rate & \\cellcolor[rgb]\{0.98,0.85,0.65\}0.98 & \\cellcolor[rgb]\{0.95,0.79,0.53\}1.06 & \\cellcolor[rgb]\{0.95,0.74,0.52\}1.10 & \\cellcolor[rgb]\{0.96,0.85,0.64\}0.95 & \\cellcolor[rgb]\{0.96,0.85,0.64\}0.95 & \\cellcolor[rgb]\{0.96,0.85,0.64\}0.96\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\caption\{MASE divided by Seasonal Naive MASE (values below 1 are better than the reference; green is good, red is bad), computed from Table~\\ref\{tab:mase\}.\}\\label\{fig:hm\}\
+\\end\{figure\}\
+\
+\
+\\sub\{C.2 Probabilistic accuracy\}\
+Fig.~\\ref\{fig:hw\} repeats the analysis for WQL. Here the picture is more extreme: on M4 Hourly, M4 Daily, Monthly Tourism and NN5 Daily, Seasonal Naive attains the lowest WQL of all models, and AutoETS and Chronos-Bolt are roughly two to 2.8 times worse than it. LightGBM and PatchTST are closer (1.03 to 1.42 times). Only M4 Weekly (LightGBM best) and Exchange Rate (Chronos-Bolt best, 5\\% below Seasonal Naive) have a model that beats Seasonal Naive on WQL. This is a much weaker showing for the foundation model than published results for Chronos on these collections, and it is the main reason Table~IV reproduces only two of six published figures. The strong Seasonal Naive WQL together with its much weaker MASE on M4 Hourly suggests that the quantile construction used for the reference interacts with these datasets; we therefore treat the relative-WQL ranking as specific to our implementation rather than as a general statement about the models.\
+\\begin\{figure\}[!t]\
+\\centering\\footnotesize\\setlength\{\\tabcolsep\}\{2.2pt\}\
+\\begin\{tabular\}\{lcccccc\}\
+\\toprule\
+Dataset & ETS & LGBM & PTST & Bolt-S & Bolt-B & Ens.\\\\\\midrule\
+M4 Hourly & \\cellcolor[rgb]\{0.95,0.55,0.46\}2.12 & \\cellcolor[rgb]\{0.95,0.78,0.53\}1.28 & \\cellcolor[rgb]\{0.95,0.77,0.53\}1.30 & \\cellcolor[rgb]\{0.95,0.55,0.46\}2.14 & \\cellcolor[rgb]\{0.95,0.57,0.47\}2.06 & \\cellcolor[rgb]\{0.95,0.55,0.46\}2.12\\\\\
+M4 Daily & \\cellcolor[rgb]\{0.95,0.59,0.47\}1.98 & \\cellcolor[rgb]\{0.95,0.84,0.55\}1.02 & \\cellcolor[rgb]\{0.95,0.84,0.55\}1.03 & \\cellcolor[rgb]\{0.95,0.58,0.47\}2.03 & \\cellcolor[rgb]\{0.95,0.60,0.47\}1.97 & \\cellcolor[rgb]\{0.95,0.59,0.47\}1.98\\\\\
+M4 Weekly & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.95 & \\cellcolor[rgb]\{0.96,0.85,0.64\}0.81 & \\cellcolor[rgb]\{0.96,0.85,0.64\}0.85 & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.97 & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.94 & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.95\\\\\
+Monthly Tourism & \\cellcolor[rgb]\{0.95,0.60,0.48\}1.95 & \\cellcolor[rgb]\{0.95,0.82,0.54\}1.13 & \\cellcolor[rgb]\{0.95,0.81,0.54\}1.14 & \\cellcolor[rgb]\{0.95,0.58,0.47\}2.01 & \\cellcolor[rgb]\{0.95,0.60,0.47\}1.96 & \\cellcolor[rgb]\{0.95,0.60,0.48\}1.95\\\\\
+NN5 Daily & \\cellcolor[rgb]\{0.95,0.37,0.41\}2.83 & \\cellcolor[rgb]\{0.95,0.74,0.52\}1.42 & \\cellcolor[rgb]\{0.95,0.74,0.52\}1.42 & \\cellcolor[rgb]\{0.95,0.36,0.40\}2.85 & \\cellcolor[rgb]\{0.95,0.40,0.41\}2.72 & \\cellcolor[rgb]\{0.95,0.37,0.41\}2.83\\\\\
+Exchange Rate & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.97 & \\cellcolor[rgb]\{0.95,0.82,0.54\}1.11 & \\cellcolor[rgb]\{0.95,0.79,0.53\}1.22 & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.95 & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.95 & \\cellcolor[rgb]\{0.99,0.85,0.65\}0.95\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\caption\{WQL divided by Seasonal Naive WQL (values below 1 are better than the reference), computed from Table~\\ref\{tab:wql\}.\}\\label\{fig:hw\}\
+\\end\{figure\}\
+\
+\
+\\sub\{C.3 Seed variability\}\
+Fig.~\\ref\{fig:sd\} averages the seed standard deviation of MASE over datasets. The zero-shot Chronos-Bolt models and the ensemble have larger average seed variation (0.07--0.08) than LightGBM and PatchTST (0.04), even though Chronos-Bolt-Small and Base have no trainable randomness here. This confirms that most of the seed spread comes from which series are sampled, not from training noise, and it is why the claims rule compares gaps with the larger of the two standard deviations rather than with a training-only estimate. The large Exchange Rate standard deviations (0.13 to 0.23) dominate these averages; the Exchange Rate gaps between all models are smaller than that spread, so no model can be declared better there.\
+\\begin\{figure\}[!t]\
+\\centering\
+\\begin\{tikzpicture\}\
+\\begin\{axis\}[ybar,width=\\columnwidth,height=4.2cm,bar width=9pt,ymin=0,symbolic x coords=\{Seas. naive,AutoETS,LightGBM,PatchTST,Bolt-S,Bolt-B,Ens.\},xtick=data,x tick label style=\{font=\\scriptsize\},ylabel=\{Mean seed std (MASE)\},ymajorgrids,grid style=\{line width=0.2pt,gray!40\},enlarge x limits=0.12]\
+\\addplot[fill=blue!60!black,draw=none] coordinates \{(Seas. naive,0.058) (AutoETS,0.068) (LightGBM,0.038) (PatchTST,0.041) (Bolt-S,0.077) (Bolt-B,0.078) (Ens.,0.072)\};\
+\\end\{axis\}\
+\\end\{tikzpicture\}\
+\\caption\{Standard deviation of MASE over seeds, averaged over datasets (from Table~\\ref\{tab:mase\}).\}\\label\{fig:sd\}\
+\\end\{figure\}\
+\
+\
+\\sub\{C.4 Ensemble behaviour\}\
+In Tables~V and~VI the validation-weighted ensemble is numerically identical to AutoETS on five of the six datasets (and equal to Chronos-Bolt-Small on Exchange Rate in WQL), which means the selected weight was at or very near a corner of the grid: the validation windows preferred the member that was better on average and the blend added nothing. Proposition~2 is consistent with this: a blend helps only when the two members fall on opposite sides of the realised value, and AutoETS and Chronos-Bolt show similar errors on these datasets, so $\\Delta_\\rho$ is small. Fig.~\\ref\{fig:ab\} shows the ablation: relative MASE changes by about 0.07 between the best and worst variant and relative WQL by about 0.02, and the global weighted ensemble is the best variant on both metrics, ahead of the per-series shrunk variant. The gaps are small relative to the 95\\% intervals in Table~VII, so the ablation supports ``validation weighting does not hurt'' but not a claim of a clear improvement.\
+\\begin\{figure\}[!t]\
+\\centering\
+\\begin\{tikzpicture\}\
+\\begin\{axis\}[ybar,width=\\columnwidth,height=4.2cm,bar width=9pt,ymin=0,symbolic x coords=\{AutoETS,Bolt-S,50/50,Global w,Per-series\},xtick=data,x tick label style=\{font=\\scriptsize\},ylabel=\{Relative MASE\},ymajorgrids,grid style=\{line width=0.2pt,gray!40\},enlarge x limits=0.12,ymin=1.05,ymax=1.16,legend style=\{draw=none,font=\\scriptsize\}]\
+\\addplot[fill=blue!60!black,draw=none] coordinates \{(AutoETS,1.0780) (Bolt-S,1.1413) (50/50,1.1051) (Global w,1.0743) (Per-series,1.0770)\};\
+\\addlegendentry\{Rel.\\ MASE\}\
+\\end\{axis\}\
+\\end\{tikzpicture\}\
+\\caption\{Ablation of the ensemble weight, relative MASE (from Table~\\ref\{tab:abl\}); the relative WQL values are 1.6689, 1.6845, 1.6747, 1.6614 and 1.6643 in the same order.\}\\label\{fig:ab\}\
+\\end\{figure\}\
+\
+\
+\\sub\{C.5 Pre-cutoff and post-release windows\}\
+Fig.~\\ref\{fig:lk\} compares relative WQL on the 2023 and 2025 Lahore windows. Every model is slightly worse in 2025 than in 2023 (Leakage Index between $+0.012$ and $+0.035$), including AutoETS, which has no pretraining corpus at all. Chronos-Bolt-Small deteriorates by $+0.015$ and the strongest trained baseline by $+0.012$, and the DiD of $+0.001$ with a 95\\% interval of $[-0.005,+0.008]$ includes zero. The shift is therefore consistent with the 2025 period being somewhat harder for every model, and the data give no evidence that Chronos-Bolt benefited from pretraining overlap on the older window. Because the paired design contains only one city and one network, this is an absence of evidence rather than evidence of absence.\
+\\begin\{figure\}[!t]\
+\\centering\
+\\begin\{tikzpicture\}\
+\\begin\{axis\}[ybar,width=\\columnwidth,height=4.4cm,bar width=5pt,ymin=0.9,ymax=1.2,symbolic x coords=\{AutoETS,LightGBM,PatchTST,Bolt-S,Bolt-B,Ensemble\},xtick=data,x tick label style=\{font=\\scriptsize,rotate=20,anchor=east\},ylabel=\{Relative WQL\},ymajorgrids,grid style=\{line width=0.2pt,gray!40\},enlarge x limits=0.12,legend style=\{at=\{(0.02,0.97)\},anchor=north west,font=\\scriptsize,draw=none\}]\
+\\addplot[fill=blue!40,draw=none] coordinates \{(AutoETS,0.9901) (LightGBM,1.0809) (PatchTST,1.0472) (Bolt-S,1.0011) (Bolt-B,0.9931) (Ensemble,0.9937)\};\
+\\addlegendentry\{2023 window\}\
+\\addplot[fill=red!70!black,draw=none] coordinates \{(AutoETS,1.0019) (LightGBM,1.1154) (PatchTST,1.0741) (Bolt-S,1.0159) (Bolt-B,1.0071) (Ensemble,1.0068)\};\
+\\addlegendentry\{2025 window\}\
+\\end\{axis\}\
+\\end\{tikzpicture\}\
+\\caption\{Relative WQL on the 2023 and 2025 Lahore windows (from Table~\\ref\{tab:leak\}).\}\\label\{fig:lk\}\
+\\end\{figure\}\
+\
+\
+\\app\{Appendix D: Answers to the Research Questions\}\
+\\sub\{RQ1: zero-shot Chronos-Bolt versus trained models\}\
+In our runs zero-shot Chronos-Bolt does \\emph\{not\} match the best trained model on the datasets with long, regular seasonality. On M4 Hourly, M4 Daily, Monthly Tourism and NN5 Daily, LightGBM and PatchTST beat zero-shot Chronos-Bolt-Small by 0.44 to 0.65 MASE units, which exceeds the seed standard deviation of every model involved (at most 0.09), so the first condition of the claims rule is met by a wide margin. On M4 Weekly the gap to the best trained model is 0.08, again larger than the seed deviations. On Exchange Rate the zero-shot models have the lowest MASE and WQL, but the difference to Seasonal Naive and AutoETS (0.06 MASE) is smaller than the seed standard deviation (about 0.2), so under our rule there is no clear difference. Zero-shot Chronos-Bolt is therefore not a replacement for trained forecasters on these benchmarks, with the caveat that our reproduced baselines (AutoETS and PatchTST) match the published Chronos figures on only two of six items (Table~IV).\
+\
+\\sub\{RQ2: post-release data\}\
+The Leakage Index is positive for every model, and the difference-in-differences between Chronos-Bolt and the best trained baseline is $+0.001$ with a 95\\% interval that includes zero. We therefore find no evidence that the relative standing of the foundation model eroded on the post-release 2025 window, and no evidence that it was helped by pretraining overlap on the 2023 window. Relative WQL on Lahore is close to 1 for all models, so no model separates clearly from Seasonal Naive on this series.\
+\
+\\sub\{RQ3: fine-tuning and cost\}\
+Fine-tuning Chronos-Bolt-Small lowers relative MASE from 1.141 to 1.113 (about 2.5\\%) and relative WQL from 1.685 to 1.573 (about 6.6\\%), but the bootstrap intervals in Table~VII overlap almost completely, so the improvement is suggestive rather than established. The measured cost is 5.35 times that of AutoETS in wall-clock time and about ten times the GPU-hours of zero-shot inference (Table~X). The break-even count $N^\\ast=C_\{\\text\{tune\}\}/(c_\{\\text\{loc\}\}-c_\{\\text\{inf\}\})$ is undefined here, because the measured per-series inference cost of Chronos-Bolt-Small (0.044\\,s) is larger than that of AutoETS (0.034\\,s), so there is no regime in which tuning pays back its cost in wall-clock time under these measurements. The timing figures in Table~X are small and depend on batching and caching, and should be read as indicative orders of magnitude rather than precise costs.\
+\
+\\sub\{Practical reading\}\
+For a team that has a few thousand series of regular seasonality, a tuned LightGBM or PatchTST was the safest choice in our runs. A zero-shot checkpoint remains useful as a no-training starting point and for near-random-walk series, and a validation-weighted blend with AutoETS is a cheap safeguard that never does worse than the average of its members (Proposition~1). We stress that these conclusions are specific to our sampled series, one model family, and the baselines we implemented, as discussed in Section~VIII-B.\
+\
+\\app\{Appendix E: Ethical and Data Considerations\}\
+The Lahore series come from OpenAQ, which publishes aggregated, station-level air-quality measurements under an open licence. They contain no personal data. The benchmark series come from the public \\texttt\{autogluon/chronos\\_datasets\} collection. The pretrained checkpoints were used as released and were not redistributed. Air-quality forecasts can influence public health advice, so none of the models evaluated here should be used operationally without further validation.\
+\
+\
+\\app\{Appendix F: Reproduction Gaps in Detail\}\
+Table~IV compares our baseline scores on the final window with figures published for the original Chronos benchmark~[8]. Table~\\ref\{tab:repro2\} restates the relative differences. Two of the six items are within the $\\pm5\\%$ tolerance: AutoETS on Monthly Tourism ($+1.3\\%$) and on Exchange Rate ($+1.8\\%$). The other four are not.\
+\\begin\{table\}[!t]\
+\\caption\{Relative difference to published WQL (Table~IV).\}\\label\{tab:repro2\}\
+\\centering\\scriptsize\\setlength\{\\tabcolsep\}\{3pt\}\
+\\begin\{tabular\}\{llrrr\}\
+\\toprule\
+Dataset & Model & Published & Ours & Rel.\\ diff.\\\\\\midrule\
+M4 Hourly & AutoETS & 0.045 & 0.0952 & $+111\\%$\\\\\
+M4 Hourly & PatchTST & 0.027 & 0.0988 & $+266\\%$\\\\\
+Monthly Tourism & AutoETS & 0.084 & 0.0851 & $+1.3\\%$\\\\\
+Monthly Tourism & PatchTST & 0.104 & 0.0959 & $-7.8\\%$\\\\\
+NN5 Daily & AutoETS & 0.264 & 0.1416 & $-46\\%$\\\\\
+Exchange Rate & AutoETS & 0.011 & 0.0112 & $+1.8\\%$\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+The largest gaps are on M4 Hourly, where our scores are about two and 3.7 times the published values, and on NN5 Daily, where our AutoETS is almost twice as good. Several differences between our protocol and the original one could contribute, and we have not isolated them. (i)~We sample at most 200 series per seed, whereas the published figures use the full collections; series-level heterogeneity is large on M4 Hourly and NN5. (ii)~Our final window is the last of three rolling windows with a horizon of 48 (M4 Hourly) or 56 (NN5 Daily) steps, so a mismatch in horizon or in the cutoff would change every score. (iii)~Our PatchTST and N-BEATS are trained with the NeuralForecast defaults and the small grids of Table~III, which is lighter tuning than a competitive neural baseline usually receives. (iv)~Our quantile heads for AutoETS and Seasonal Naive are Gaussian, and WQL is sensitive to how intervals are scaled. Until these are separated, the relative rankings in this paper should be read as conditional on our implementation and not as a statement about the published benchmark itself.\
+\
+\\app\{Appendix G: The Design Space of Foundation Models\}\
+We evaluate one family so that the comparison with trained models can be made carefully, but the conclusions need to be placed in the wider design space. The Chronos family differs from its neighbours along four axes. \\emph\{Input representation:\} Chronos~[8] scales each series and quantises values into a 4\{,\}096-token vocabulary, while Chronos-Bolt~[52] embeds continuous patches of the scaled context. \\emph\{Output head:\} Chronos produces a categorical distribution over tokens and must sample autoregressively; Chronos-Bolt predicts nine quantiles in one pass, Moirai~[9] fits a mixture distribution, and Sundial~[15] uses a generative flow-matching objective. \\emph\{Backbone:\} Chronos is an encoder--decoder T5, MOMENT~[10] is a masked encoder, Timer~[11] and Time-MoE~[12] are decoder-only (the latter with a mixture of experts), and TiRex~[13] is built on xLSTM. \\emph\{Pretraining data:\} corpora differ in size, in the share of synthetic series, and in overlap with public benchmarks, which is the reason leakage cannot be excluded by looking at a model card alone~[19].\
+\
+These differences matter for the question studied here. A direct quantile head makes inference cheap and eliminates sampling noise, which is why Chronos-Bolt can be evaluated on a large panel in minutes, but its quantiles are not guaranteed to be calibrated on a new series, a weakness that WQL exposes more strongly than MASE. Models that accept covariates, such as Chronos-2~[53], address a different limitation: our PM$_\{2.5\}$ task would very probably benefit from meteorological covariates, and we leave that to future work. Finally, because most of these models are pretrained on collections that include M4-style data, the datasets for which they appear strongest are often the ones where overlap is most likely, which is the motivation for the paired old-versus-new protocol in Section~IV-E.\
+\
+\\app\{Appendix H: Compute Accounting Worked Through\}\
+Let $c_\{\\text\{loc\}\}$ be the per-series cost of the local baseline, $c_\{\\text\{inf\}\}$ the per-series inference cost of the foundation model, and $C_\{\\text\{tune\}\}$ the one-time cost of adapting it. A single deployment with $N$ series costs $N c_\{\\text\{loc\}\}$ for the local model and $C_\{\\text\{tune\}\}+N c_\{\\text\{inf\}\}$ for the tuned foundation model, so the tuned model is cheaper only when\
+\\begin\{equation\}\
+N>N^\\ast=\\frac\{C_\{\\text\{tune\}\}\}\{c_\{\\text\{loc\}\}-c_\{\\text\{inf\}\}\},\
+\\end\{equation\}\
+which requires $c_\{\\text\{loc\}\}>c_\{\\text\{inf\}\}$. With the values in Table~X, AutoETS costs 0.034\\,s per series and zero-shot Chronos-Bolt-Small 0.044\\,s, so the denominator is negative and $N^\\ast$ does not exist. Cost is therefore not what favours the foundation model here; it would have to win on accuracy. The same arithmetic shows when the picture changes: against a local model that costs more than the foundation model's inference (for example AutoARIMA on long hourly series, or a neural model retrained per series), $N^\\ast$ becomes finite and its size is set by $C_\{\\text\{tune\}\}$, which for Chronos-Bolt-Small fine-tuning is 0.17\\,s of training per series in Table~X plus validation-based selection of the learning rate and number of steps. We also note that wall-clock time is only one cost. GPU-hours, memory, and the engineering effort of maintaining a deep-learning stack are not captured by it, and for small organisations the last of these can dominate.\
+\
+\\app\{Appendix I: Extended Limitations and Future Work\}\
+\\begin\{itemize\}\
+\\item \\textbf\{Sampling.\} At most 200 series per dataset and three seeds limit statistical power; datasets with few series, such as Exchange Rate, have very wide seed intervals.\
+\\item \\textbf\{Baseline strength.\} The trained baselines use small grids (Table~III). A stronger search could close or widen the gaps we report, and the inconsistent reproduction in Appendix~F shows that baseline implementation details matter.\
+\\item \\textbf\{Single family.\} All foundation-model results concern Chronos-Bolt. Results for TiRex, Moirai~2.0 or Chronos-2 could differ.\
+\\item \\textbf\{One city.\} The paired old-versus-new window design uses one monitoring network, so it cannot separate leakage from the particular dynamics of Lahore air quality.\
+\\item \\textbf\{Aggregation.\} Geometric-mean relative scores treat datasets equally; a different weighting (for instance by number of series) could change the ordering of close models.\
+\\end\{itemize\}\
+Future work includes covariate-aware models for PM$_\{2.5\}$, additional post-release cities, selective routing between a foundation model and a local model~[68], and parameter-efficient fine-tuning~[69], whose adaptation cost could be much lower than full fine-tuning.\
+\
+\\app\{Appendix J: How to Reproduce the Experiments\}\
+The experiment scripts take a configuration file and write all raw scores to disk, so the tables and figures can be regenerated from the raw file. In order:\
+\\begin\{enumerate\}[label=\\arabic*.]\
+\\item \\texttt\{python scripts/smoke\\_test.py\} checks every model wrapper on a small synthetic panel and prints PASS or FAIL per model.\
+\\item \\texttt\{python scripts/tune.py --config config.yaml\} selects hyperparameters on validation windows only and writes \\texttt\{results/tuned.json\}.\
+\\item \\texttt\{python scripts/run\\_experiments.py --config config.yaml --ablation --out results/raw.csv\} runs all models, datasets and seeds and records per-series, per-window scores, timing and parameter counts.\
+\\item \\texttt\{python scripts/analyze.py results/raw.csv\} produces every results table and figure.\
+\\end\{enumerate\}\
+A lighter configuration (50 series per dataset, shorter training) is provided for free GPU sessions. The Lahore series are obtained with the OpenAQ download script and a free API key.\
+\
+\
+\\app\{Appendix K: Per-Dataset Relative Scores\}\
+Tables~\\ref\{tab:relm\} and~\\ref\{tab:relw\} give the numbers behind Figs.~\\ref\{fig:hm\} and~\\ref\{fig:hw\}: dataset-level means divided by the Seasonal Naive mean (Tables~V and~VI), with the best model per dataset in bold.\
+\\begin\{table\}[!t]\
+\\caption\{MASE relative to Seasonal Naive.\}\\label\{tab:relm\}\
+\\centering\\scriptsize\\setlength\{\\tabcolsep\}\{2.4pt\}\
+\\begin\{tabular\}\{lcccccc\}\
+\\toprule\
+Dataset & ETS & LGBM & PTST & Bolt-S & Bolt-B & Ens.\\\\\\midrule\
+M4 Hourly & 1.166 & 0.736 & \\textbf\{0.721\} & 1.231 & 1.238 & 1.166\\\\\
+M4 Daily & 1.224 & \\textbf\{0.802\} & 0.803 & 1.328 & 1.351 & 1.224\\\\\
+M4 Weekly & 0.870 & \\textbf\{0.825\} & \\textbf\{0.825\} & 0.905 & 0.918 & 0.870\\\\\
+Tourism & 1.209 & 0.749 & \\textbf\{0.747\} & 1.386 & 1.423 & 1.209\\\\\
+NN5 Daily & 1.067 & \\textbf\{0.736\} & 0.738 & 1.129 & 1.145 & 1.067\\\\\
+Exchange & 0.980 & 1.056 & 1.105 & 0.955 & \\textbf\{0.951\} & 0.961\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+\\begin\{table\}[!t]\
+\\caption\{WQL relative to Seasonal Naive.\}\\label\{tab:relw\}\
+\\centering\\scriptsize\\setlength\{\\tabcolsep\}\{2.4pt\}\
+\\begin\{tabular\}\{lcccccc\}\
+\\toprule\
+Dataset & ETS & LGBM & PTST & Bolt-S & Bolt-B & Ens.\\\\\\midrule\
+M4 Hourly & 2.121 & \\textbf\{1.276\} & 1.305 & 2.137 & 2.058 & 2.121\\\\\
+M4 Daily & 1.982 & \\textbf\{1.025\} & 1.030 & 2.027 & 1.966 & 1.982\\\\\
+M4 Weekly & 0.955 & \\textbf\{0.810\} & 0.850 & 0.969 & 0.941 & 0.955\\\\\
+Tourism & 1.947 & \\textbf\{1.130\} & 1.144 & 2.014 & 1.960 & 1.947\\\\\
+NN5 Daily & 2.833 & \\textbf\{1.416\} & 1.418 & 2.849 & 2.724 & 2.833\\\\\
+Exchange & 0.973 & 1.108 & 1.216 & \\textbf\{0.946\} & \\textbf\{0.946\} & \\textbf\{0.946\}\\\\\
+\\bottomrule\
+\\end\{tabular\}\
+\\end\{table\}\
+Among the six models shown, the best on MASE is LightGBM or PatchTST on five datasets and Chronos-Bolt-Base on Exchange Rate. On WQL, LightGBM is best on five of six datasets once Seasonal Naive (the reference, equal to 1) is excluded, but Seasonal Naive itself is below every listed model on four of them, as every entry in the first four rows of Table~\\ref\{tab:relw\} is above 1.\
+\
+\\app\{Appendix L: Reading MASE and WQL\}\
+\\emph\{MASE\} divides the mean absolute error of the forecast by the in-sample mean absolute seasonal difference, so a value of 1 means the forecast is as accurate as repeating the last season would have been on the training data. It is scale-free, which allows averaging across series, but it depends on the period used in the denominator and is undefined for series whose seasonal differences are all zero. Because the same denominator is used for every model on a given window, ratios between models are not affected by it, which is why the geometric mean of model-to-reference ratios is a sound aggregate.\
+\
+\\emph\{WQL\} is the pinball loss averaged over quantile levels, normalised by the magnitude of the observations. It rewards a forecaster for placing quantiles where the data fall and penalises both intervals that are too narrow and intervals that are too wide. It is a proper scoring rule, so it cannot be improved by reporting anything other than the forecaster's true belief, and it approximates the continuous ranked probability score as the number of quantile levels grows~[33]. A model can therefore have a good MASE and a poor WQL (a good median with badly scaled intervals) or the reverse. The results in this paper show both situations: LightGBM has a strong MASE but its WQL on several datasets is not better than Seasonal Naive, and Seasonal Naive has a weak MASE but a competitive WQL.\
+\
+\\emph\{Why a reference model.\} Reporting scores relative to Seasonal Naive makes datasets comparable, but it also makes every aggregate depend on how well the reference was implemented. A reference with quantiles that happen to be well calibrated will make all other models look worse, and a reference with an undefined or degenerate scale on one dataset can dominate a geometric mean. We therefore report both the per-dataset values (Tables~V and~VI) and the aggregates (Table~VII), and Appendix~F lists the places where our reference implementation may differ from the published one.\
+\
+\\app\{Appendix M: A Reporting Checklist\}\
+The four weaknesses listed in the Introduction suggest a short checklist for future comparisons between foundation models and trained forecasters.\
+\\begin\{enumerate\}[label=\\arabic*.]\
+\\item State which baselines were tuned, on which data, and over which grid, and include at least one tree-based model with lag features and one statistical model.\
+\\item Fix the test windows before tuning, tune on validation windows inside the development region only, and score the test windows once.\
+\\item Report results over several windows and several seeds, with the source of the seed variation stated, and report per-seed distributions in addition to means.\
+\\item Report scores relative to a reference together with the raw scores, and state how undefined windows were handled.\
+\\item Declare the pretraining corpus status of each dataset, and include at least one evaluation series that post-dates the model's release.\
+\\item Report wall-clock time, GPU-hours, and parameter counts for every method, and state which of these includes tuning.\
+\\item Use a claims rule that combines a seed-based margin with an interval estimate, and apply a multiple-comparison correction when many pairs are tested.\
+\\item Release the configuration, seeds and raw per-series scores so that every aggregate can be recomputed.\
+\\end\{enumerate\}\
+\
+\
+\\begin\{thebibliography\}\{99\}\
+\\bibitem\{r1\} R. J. Hyndman, A. B. Koehler, J. K. Ord, and R. D. Snyder, Forecasting with Exponential Smoothing: The State Space Approach. Berlin, Germany: Springer, 2008.\
+\\bibitem\{r2\} R. J. Hyndman and Y. Khandakar, ``Automatic time series forecasting: The forecast package for R,'' J. Stat. Softw., vol. 27, no. 3, pp. 1\'9622, 2008.\
+\\bibitem\{r3\} G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye, and T.-Y. Liu, ``LightGBM: A highly efficient gradient boosting decision tree,'' in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2017, pp. 3146\'963154.\
+\\bibitem\{r4\} S. Makridakis, E. Spiliotis, and V. Assimakopoulos, ``M5 accuracy competition: Results, findings, and conclusions,'' Int. J. Forecast., vol. 38, no. 4, pp. 1346\'961364, 2022.\
+\\bibitem\{r5\} B. N. Oreshkin, D. Carpov, N. Chapados, and Y. Bengio, ``N-BEATS: Neural basis expansion analysis for interpretable time series forecasting,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2020.\
+\\bibitem\{r6\} Y. Nie, N. H. Nguyen, P. Sinthong, and J. Kalagnanam, ``A time series is worth 64 words: Long-term forecasting with transformers,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2023.\
+\\bibitem\{r7\} C. Raffel, N. Shazeer, A. Roberts, K. Lee, S. Narang, M. Matena, Y. Zhou, W. Li, and P. J. Liu, ``Exploring the limits of transfer learning with a unified text-to-text transformer,'' J. Mach. Learn. Res., vol. 21, no. 140, pp. 1\'9667, 2020.\
+\\bibitem\{r8\} A. F. Ansari, L. Stella, C. Turkmen et al., ``Chronos: Learning the language of time series,'' Trans. Mach. Learn. Res., 2024.\
+\\bibitem\{r9\} G. Woo, C. Liu, A. Kumar, C. Xiong, S. Savarese, and D. Sahoo, ``Unified training of universal time series forecasting transformers,'' in Proc. Int. Conf. Mach. Learn. (ICML), 2024.\
+\\bibitem\{r10\} M. Goswami, K. Szafer, A. Choudhry, Y. Cai, S. Li, and A. Dubrawski, ``MOMENT: A family of open time-series foundation models,'' in Proc. Int. Conf. Mach. Learn. (ICML), 2024.\
+\\bibitem\{r11\} Y. Liu, H. Zhang, C. Li, X. Huang, J. Wang, and M. Long, ``Timer: Generative pre-trained transformers are large time series models,'' in Proc. Int. Conf. Mach. Learn. (ICML), 2024.\
+\\bibitem\{r12\} X. Shi, S. Wang, Y. Nie, D. Li, Z. Ye, Q. Wen, and M. Jin, ``Time-MoE: Billion-scale time series foundation models with mixture of experts,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2025.\
+\\bibitem\{r13\} A. Auer, P. Podest, D. Klotz et al., ``TiRex: Zero-shot forecasting across long and short horizons with enhanced in-context learning,'' in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2025.\
+\\bibitem\{r14\} B. Cohen, E. Khwaja et al., ``This time is different: An observability perspective on time series foundation models,'' in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2025.\
+\\bibitem\{r15\} Y. Liu, G. Qin, Z. Shi et al., ``Sundial: A family of highly capable time series foundation models,'' in Proc. Int. Conf. Mach. Learn. (ICML), PMLR 267, 2025.\
+\\bibitem\{r16\} K. G. Olivares, M. Wolff, T. Konstantinova et al., ``A more realistic evaluation of cross-frequency transfer learning and foundation forecasting models,'' arXiv preprint arXiv:2509.19465, 2025.\
+\\bibitem\{r17\} C. Bergmeir, ``LLMs and foundational models: Not (yet) as good as hoped,'' Foresight: Int. J. Appl. Forecast., no. 73, pp. 35\'9639, 2024.\
+\\bibitem\{r18\} R. J. Hyndman, ``Evaluating time series foundation model claims,'' Hyndsight, Aug. 2026. [Online]. Available: https://robjhyndman.com/hyndsight/foundation\\_models.html\
+\\bibitem\{r19\} M. Meyer, S. Kaltenpoth, K. Zalipski, and O. M\'fcller, ``Rethinking evaluation in the era of time series foundation models: (Un)known information leakage challenges,'' arXiv preprint arXiv:2510.13654, 2025.\
+\\bibitem\{r20\} T. Aksu, G. Woo, J. Liu et al., ``GIFT-Eval: A benchmark for general time series forecasting model evaluation,'' arXiv preprint arXiv:2410.10393, 2024.\
+\\bibitem\{r21\} Z. Qiao, S. Pan, A. Wang et al., ``It's TIME: Towards the next generation of time series forecasting benchmarks,'' arXiv preprint arXiv:2602.12147, 2026.\
+\\bibitem\{r22\} L. Roque, C. Soares, V. Cerqueira et al., ``Cherry-picking in time series forecasting: How to select datasets to make your model shine,'' in Proc. AAAI Conf. Artif. Intell., 2025.\
+\\bibitem\{r23\} D. D. Modi and R. Pan, ``Enhancing transformer-based foundation models for time series forecasting via bagging, boosting and statistical ensembles,'' arXiv preprint arXiv:2508.16641, 2025.\
+\\bibitem\{r24\} V. Assimakopoulos and K. Nikolopoulos, ``The theta model: A decomposition approach to forecasting,'' Int. J. Forecast., vol. 16, no. 4, pp. 521\'96 530, 2000.\
+\\bibitem\{r25\} F. Petropoulos and I. Svetunkov, ``A simple combination of univariate models,'' Int. J. Forecast., vol. 36, no. 1, pp. 110\'96115, 2020.\
+\\bibitem\{r26\} S. Makridakis, E. Spiliotis, and V. Assimakopoulos, ``The M4 competition: 100,000 time series and 61 forecasting methods,'' Int. J. Forecast., vol. 36, no. 1, pp. 54\'9674, 2020.\
+\\bibitem\{r27\} S. Smyl, ``A hybrid method of exponential smoothing and recurrent neural networks for time series forecasting,'' Int. J. Forecast., vol. 36, no. 1, pp. 75\'9685, 2020.\
+\\bibitem\{r28\} P. Montero-Manso, G. Athanasopoulos, R. J. Hyndman, and T. S. Talagala, ``FFORMA: Feature-based forecast model averaging,'' Int. J. Forecast., vol. 36, no. 1, pp. 86\'9692, 2020.\
+\\bibitem\{r29\} F. Garza, M. Mergenthaler Canseco, C. Chall\'fa, and K. G. Olivares, ``StatsForecast: Lightning fast forecasting with statistical and econometric models,'' in Proc. PyCon US, 2022.\
+\\bibitem\{r30\} H. Hewamalage, K. Ackermann, and C. Bergmeir, ``Forecast evaluation for data scientists: Common pitfalls and best practices,'' Data Min. Knowl. Discov., vol. 37, pp. 788\'96832, 2023.\
+\\bibitem\{r31\} T. Januschowski, J. Gasthaus, Y. Wang et al., ``Criteria for classifying forecasting methods,'' Int. J. Forecast., vol. 36, no. 1, pp. 167\'96177, 2020.\
+\\bibitem\{r32\} R. J. Hyndman and A. B. Koehler, ``Another look at measures of forecast accuracy,'' Int. J. Forecast., vol. 22, no. 4, pp. 679\'96688, 2006.\
+\\bibitem\{r33\} T. Gneiting and A. E. Raftery, ``Strictly proper scoring rules, prediction, and estimation,'' J. Amer. Statist. Assoc., vol. 102, no. 477, pp. 359\'96378, 2007.\
+\\bibitem\{r34\} D. Salinas, V. Flunkert, J. Gasthaus, and T. Januschowski, ``DeepAR: Probabilistic forecasting with autoregressive recurrent networks,'' Int. J. Forecast., vol. 36, no. 3, pp. 1181\'961191, 2020.\
+\\bibitem\{r35\} C. Challu, K. G. Olivares, B. N. Oreshkin et al., ``N-HiTS: Neural hierarchical interpolation for time series forecasting,'' in Proc. AAAI Conf. Artif. Intell., vol. 37, 2023, pp. 6989\'966997.\
+\\bibitem\{r36\} B. Lim, S. \'d6. Ar\uc0\u305 k, N. Loeff, and T. Pfister, ``Temporal fusion transformers for interpretable multi-horizon time series forecasting,'' Int. J. Forecast., vol. 37, no. 4, pp. 1748\'961764, 2021.\
+\\bibitem\{r37\} A. Das, W. Kong, A. Leach et al., ``Long-term forecasting with TiDE: Time-series dense encoder,'' Trans. Mach. Learn. Res., 2023.\
+\\bibitem\{r38\} T. Zhou, Z. Ma, Q. Wen, X. Wang, L. Sun, and R. Jin, ``FEDformer: Frequency enhanced decomposed transformer for long-term series forecasting,'' in Proc. Int. Conf. Mach. Learn. (ICML), 2022, pp. 27268\'96 27286.\
+\\bibitem\{r39\} Y. Liu, T. Hu, H. Zhang et al., ``iTransformer: Inverted transformers are effective for time series forecasting,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2024.\
+\\bibitem\{r40\} H. Wu, T. Hu, Y. Liu et al., ``TimesNet: Temporal 2D-variation modeling for general time series analysis,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2023.\
+\\bibitem\{r41\} S.-A. Chen, C.-L. Li, N. Yoder, S. \'d6. Ar\uc0\u305 k, and T. Pfister, ``TSMixer: An all-MLP architecture for time series forecasting,'' Trans. Mach. Learn. Res., 2023.\
+\\bibitem\{r42\} K. Benidis, S. S. Rangapuram, V. Flunkert et al., ``Deep learning for time series forecasting: Tutorial and literature survey,'' ACM Comput. Surv., vol. 55, no. 6, pp. 1\'9636, 2022.\
+\\bibitem\{r43\} Q. Wen, T. Zhou, C. Zhang et al., ``Transformers in time series: A survey,'' in Proc. Int. Joint Conf. Artif. Intell. (IJCAI), 2023, pp. 6778\'96 6786.\
+\\bibitem\{r44\} T. Kim, J. Kim, Y. Tae, C. Park, J.-H. Choi, and J. Choo, ``Reversible instance normalization for accurate time-series forecasting against distribution shift,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2022.\
+\\bibitem\{r45\} A. Zeng, M. Chen, L. Zhang, and Q. Xu, ``Are transformers effective for time series forecasting?,'' in Proc. AAAI Conf. Artif. Intell., vol. 37, 2023, pp. 11121\'9611128.\
+\\bibitem\{r46\} O. Shchur, A. C. Turkmen, N. Erickson et al., ``AutoGluon-TimeSeries: AutoML for probabilistic time series forecasting,'' in Proc. Int. Conf. Automated Mach. Learn. (AutoML), 2023.\
+\\bibitem\{r47\} N. Gruver, M. Finzi, S. Qiu, and A. G. Wilson, ``Large language models are zero-shot time series forecasters,'' in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2023.\
+\\bibitem\{r48\} H. Xue and F. D. Salim, ``PromptCast: A new prompt-based learning paradigm for time series forecasting,'' IEEE Trans. Knowl. Data Eng., vol. 36, no. 11, pp. 6851\'966864, 2024.\
+\\bibitem\{r49\} T. Zhou, P. Niu, X. Wang, L. Sun, and R. Jin, ``One fits all: Power general time series analysis by pretrained LM,'' in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2023.\
+\\bibitem\{r50\} M. Jin, S. Wang, L. Ma et al., ``Time-LLM: Time series forecasting by reprogramming large language models,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2024.\
+\\bibitem\{r51\} Y. Liang, H. Wen, Y. Nie et al., ``Foundation models for time series analysis: A tutorial and survey,'' in Proc. ACM SIGKDD Conf. Knowl. Discov. Data Min. (KDD), 2024, pp. 6563\'966573.\
+\\bibitem\{r52\} Amazon Science, ``Chronos-Bolt model card,'' Hugging Face, 2024. [Online]. Available: https://huggingface.co/amazon/chronos-bolt-base\
+\\bibitem\{r53\} A. F. Ansari et al., ``Chronos-2: From univariate to universal forecasting,'' arXiv preprint arXiv:2510.15821, 2025.\
+\\bibitem\{r54\} C. Liu, T. Aksu, J. Liu et al., ``Moirai 2.0: When less is more for time series forecasting,'' arXiv preprint arXiv:2511.11698, 2025.\
+\\bibitem\{r55\} S. B. Hoo, S. M\'fcller, D. Salinas et al., ``From tables to time: Extending TabPFN-v2 to time series forecasting,'' arXiv preprint arXiv:2501.02945, 2025.\
+\\bibitem\{r56\} A. Garza, C. Challu, and M. Mergenthaler-Canseco, ``TimeGPT-1,'' arXiv preprint arXiv:2310.03589, 2023.\
+\\bibitem\{r57\} V. Ekambaram et al., ``Tiny Time Mixers (TTMs): Fast pre-trained models for enhanced zero/few-shot forecasting of multivariate time series,'' in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2024.\
+\\bibitem\{r58\} R. Godahewa, C. Bergmeir, G. I. Webb, R. J. Hyndman, and P. MonteroManso, ``Monash time series forecasting archive,'' in Proc. NeurIPS Datasets Benchmarks Track, 2021.\
+\\bibitem\{r59\} O. Shchur, A. F. Ansari, C. Turkmen et al., ``fev-bench: A realistic benchmark for time series forecasting,'' arXiv preprint arXiv:2509.26468, 2025.\
+\\bibitem\{r60\} M. Meyer, S. Kaltenpoth, H. Albers, K. Zalipski, and O. M\'fcller, ``TS-Arena: A live forecast pre-registration platform,'' arXiv preprint arXiv:2512.20761, 2025.\
+\\bibitem\{r61\} P. J. Fleming and J. J. Wallace, ``How not to lie with statistics: The correct way to summarize benchmark results,'' Commun. ACM, vol. 29, no. 3, pp. 218\'96221, 1986.\
+\\bibitem\{r62\} J. Dem\'9aar, ``Statistical comparisons of classifiers over multiple data sets,'' J. Mach. Learn. Res., vol. 7, pp. 1\'9630, 2006.\
+\\bibitem\{r63\} S. Holm, ``A simple sequentially rejective multiple test procedure,'' Scand. J. Stat., vol. 6, no. 2, pp. 65\'9670, 1979.\
+\\bibitem\{r64\} B. Efron, ``Bootstrap methods: Another look at the jackknife,'' Ann. Statist., vol. 7, no. 1, pp. 1\'9626, 1979.\
+\\bibitem\{r65\} J. Krause, A. C. D. Lopes, L. G. M. Castro et al., ``Foundation models for time series forecasting: Evidence from the fuel sector,'' J. Braz. Comput. Soc., vol. 32, no. 1, pp. 1128\'961143, 2026.\
+\\bibitem\{r66\} A. Mantzura and G. Itzhaki, ``Do time series foundation models outperform traditional macroeconomic forecasting methods?,'' Bank of Israel, Research Brief, 13th IFC-BIS Biennial Conf., 2026.\
+\\bibitem\{r67\} D. Wang, Y. Li, and N. Perra, ``From naive to foundation: Benchmarking models for epidemic forecasting,'' medRxiv preprint, 2026.\
+\\bibitem\{r68\} K. Soni, D. Das, and V. Guduguntla, ``Assessing the operational viability of foundation models for time series forecasting,'' arXiv preprint arXiv:2605.24381, 2026.\
+\\bibitem\{r69\} D. Gupta, A. Bhatti, and S. Parmar, ``Beyond LoRA: Exploring efficient fine-tuning techniques for time series foundational models,'' arXiv preprint arXiv:2409.11302, 2024.\
+\\bibitem\{r70\} D. Gupta, A. Bhatti, S. Parmar et al., ``Low-rank adaptation of time series foundational models for out-of-domain modality forecasting,'' arXiv preprint arXiv:2405.10216, 2024.\
+\\bibitem\{r71\} E. J. Hu, Y. Shen, P. Wallis et al., ``LoRA: Low-rank adaptation of large language models,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2022.\
+\\bibitem\{r72\} I. Loshchilov and F. Hutter, ``Decoupled weight decay regularization,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2019.\
+\\end\{thebibliography\}\
+\\end\{document\}}
